@@ -152,6 +152,7 @@ def diagnostics_server(
             "panel",
             "alert_inputs",
             "block_cache",
+            "status_cache",
             "presence",
         )
         return {
@@ -164,6 +165,40 @@ def diagnostics_server(
             "frame_log": feed.frame_log.status()
             if feed.frame_log
             else {"enabled": False},
+        }
+
+    @mcp.tool(title="Read cached MCU operating samples", annotations=_READ_ONLY)
+    async def operating_status(
+        key: DeviceKey | None = None,
+        after_slot: Annotated[
+            int,
+            Field(
+                ge=-1,
+                le=254,
+                description="Exclusive MCU slot cursor; -1 starts at the first occupied slot.",
+            ),
+        ] = -1,
+        limit: PageSize = 32,
+    ) -> Row:
+        """Inspect the mirrored Normal-mode MCU RAM directory, not the trace archive.
+
+        Omit key for all sources or supply the tN4 key returned by list_devices.
+        Use next_after_slot to page through this live snapshot; slots can change
+        after a resync. observed_seconds is gateway uptime when last verified in
+        this snapshot/delta, not Unix time. Unchanged repeats refresh MCU RAM
+        without a delta. capture_gap marks a sample not reconfirmed after loss.
+        An empty result is unknown, not off/healthy. This sends no requests to
+        the gateway or field devices and never enables tracing or reporting.
+        """
+        rows = [
+            r
+            for r in feed.status_samples(key.upper() if key else None)
+            if r["slot"] > after_slot
+        ]
+        return {
+            "available": "status_cache" in feed.status,
+            "rows": rows[:limit],
+            "next_after_slot": rows[limit - 1]["slot"] if len(rows) > limit else None,
         }
 
     @mcp.tool(

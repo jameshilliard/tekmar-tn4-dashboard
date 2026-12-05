@@ -10,9 +10,11 @@ from typing import Any, TypedDict
 from tekmar_tn4 import (
     BlockCacheSnapshot,
     CachedBlock,
+    CachedStatus,
     CaptureGap,
     DeviceIdentity,
     GatewayTraceGap,
+    StatusSnapshot,
     Tn4Frame,
     Tn4Message,
     Tn4Path,
@@ -90,6 +92,8 @@ class Feed:
 
     def reset_sources(self) -> None:
         self.retained: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
+        self.operating: dict[int, CachedStatus] = {}
+        self.status.pop("status_cache", None)
         self.status.pop("block_cache", None)
         self.status.pop("presence", None)
         self.presence.clear()
@@ -184,11 +188,37 @@ class Feed:
         return peer if isinstance(peer, Tn4Peer) else None
 
     def peer_details(self, peer: Peer) -> Row:
-        return (
-            peer.details(self.tn4_state)
-            if isinstance(peer, Tn4Peer)
-            else peer.details()
-        )
+        if not isinstance(peer, Tn4Peer):
+            return peer.details()
+        record = peer.details(self.tn4_state)
+        record["operating_samples"] = self.status_samples(peer.key)
+        return record
+
+    def status_samples(self, key: str | None = None) -> list[Row]:
+        result = []
+        for slot, row in sorted(self.operating.items()):
+            source = tn4_key(row.path.port, row.path.subnet, row.path.node)
+            if key is None or source == key:
+                result.append(
+                    {
+                        "slot": slot,
+                        "key": source,
+                        "name": row.message.name,
+                        "message_id": row.message.message_id,
+                        "observed_seconds": row.observed_seconds,
+                        "capture_gap": row.capture_gap,
+                        "fields": dict(row.message.decoded),
+                    }
+                )
+        return result
+
+    def status_update(self, event: StatusSnapshot | CachedStatus) -> None:
+        """Keep RAM observations separate from live frames and presence evidence."""
+        if isinstance(event, StatusSnapshot):
+            self.operating = {r.slot: r for r in event.rows}
+        else:
+            self.operating[event.slot] = event
+        self.wake()
 
     def _presence_identity(self, path: Tn4Path) -> DeviceIdentity | None:
         block = self.retained.get(path, {}).get((0, None))

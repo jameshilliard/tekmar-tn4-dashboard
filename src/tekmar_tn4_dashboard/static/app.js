@@ -618,6 +618,16 @@ function updateRefreshButtons() {
   $("#refresh-devices").disabled = busy || !connected || state.status.connection !== "online" || state.status.mode !== "normal";
   for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
 }
+function operatingPanels(sources) {
+  return sources.flatMap(p => (p.operating_samples || []).map(sample => {
+    const item = el("section", null, "parameter-group");
+    item.append(el("strong", sample.name || "Operating sample"));
+    item.append(el("small", "Bus " + p.port + " · gateway uptime " + number(sample.observed_seconds) +
+      " s" + (sample.capture_gap ? " · capture gap since observation" : ""), "mono"));
+    item.append(fieldDiagram(sample.fields));
+    return item;
+  }));
+}
 function deviceSections(groups) {
   const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch panel-tabs");
   root.append(nav);
@@ -723,6 +733,7 @@ async function deviceDetails(address) {
     intro.append(traceShortcut(d.key, "trpc"));
     const sections = deviceSections([
       ...configurationViews(d, native, thermostat, settingsSection(() => inventorySettingsRoute(d))),
+      ["MCU operating state", operatingPanels(native)],
       ["Traffic", native.map((p) => trafficPanel(p))],
     ]);
     openDetail(
@@ -1001,6 +1012,7 @@ async function peerDetails(p) {
     const full = p.node != null ? deviceSections([
       ["Configuration", [settings.root, blockSection(p, null, screens, settings)]],
       ["Device pages", screens ? [screens.root] : []],
+      ["MCU operating state", operatingPanels([record])],
       ["Reported messages", [fieldDiagram(record.values || {})]],
       ["Traffic", [trafficPanel(p)]],
     ]) : deviceSections([["Configuration", [settings.root]], ["Reported messages", [fieldDiagram(record.values || {})]]]);
@@ -1140,6 +1152,11 @@ function renderDiagnostics() {
       ["Cache observations", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
         " reports not cached"],
+    ] : []),
+    ...(st.status_cache ? [
+      ["Operating samples", number(st.status_cache.used) + " / " + number(st.status_cache.capacity) +
+        " slots · " + number(st.status_cache.missed_reports) + " not retained"],
+      ["Background status reads", number(st.status_cache.completed_probes)],
     ] : []),
     ...(st.presence ? [
       ["Cache reclaimed", number(st.presence.evicted_rows) + " rows in " +

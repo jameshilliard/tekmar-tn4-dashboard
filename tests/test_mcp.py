@@ -7,7 +7,15 @@ from unittest.mock import AsyncMock, patch
 
 import aiosqlite
 from fastapi.testclient import TestClient
-from tekmar_tn4 import CaptureGap, GatewayEndpoint, GatewayTraceGap, Packet
+from tekmar_tn4 import (
+    CachedStatus,
+    CaptureGap,
+    GatewayEndpoint,
+    GatewayTraceGap,
+    Packet,
+    StatusSnapshot,
+    Tn4Path,
+)
 from tekmar_tn4.protocol.tn4 import Tn4Address, Tn4Frame, Tn4Message
 
 from tekmar_tn4_dashboard.app import create_app
@@ -164,6 +172,7 @@ class McpHttpTests(unittest.TestCase):
             {t["name"] for t in tools},
             {
                 "network_status",
+                "operating_status",
                 "bus_timeline",
                 "trace_search",
                 "trace_frame",
@@ -212,6 +221,34 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(client.get("/api/state").json()["status"]["mode"], "normal")
         with client.websocket_connect("/ws") as socket:
             self.assertEqual(socket.receive_json()["status"]["mode"], "normal")
+
+    def test_operating_snapshot_is_not_a_capture_or_a_new_peer(self) -> None:
+        client, gateway = self.server()
+        feed = gateway.feed
+        self.assertFalse(self.tool(client, "operating_status")["available"])
+        path = Tn4Path(0, 1, 2)
+        row = CachedStatus(
+            5, 2, 70, True, path, Tn4Message(0x3D7, path.address, bytes.fromhex("0000"))
+        )
+        feed.status["status_cache"] = {"generation": 2}
+        seq = feed.seq
+        feed.status_update(StatusSnapshot(2, 80, (row,)))
+        result = self.tool(client, "operating_status", key="0:01:02")
+        self.assertTrue(result["available"])
+        self.assertEqual(
+            [
+                (r["slot"], r["observed_seconds"], r["capture_gap"])
+                for r in result["rows"]
+            ],
+            [(5, 70, True)],
+        )
+        self.assertEqual(
+            self.tool(client, "operating_status", after_slot=5)["rows"], []
+        )
+        self.assertEqual(feed.seq, seq)
+        self.assertNotIn("0:01:02", feed.peers)
+        feed.status_update(StatusSnapshot(3, 81, ()))
+        self.assertEqual(self.tool(client, "operating_status")["rows"], [])
 
     def test_search_cursors_and_data_expansion(self) -> None:
         client, gateway = self.server()

@@ -249,6 +249,10 @@ class Gateway(FrameRenderer):
                 await self._cache_stats(manager)
             if "presence" in self.feed.status:
                 self.feed.status["presence"] = data(await manager.presence.stats())
+            if "status_cache" in self.feed.status:
+                self.feed.status["status_cache"] = data(
+                    await manager.status_cache.stats()
+                )
 
     async def _cache_stats(self, manager: BridgeManagement) -> None:
         """Refresh MCU evidence, never send a query to a field device."""
@@ -283,6 +287,16 @@ class Gateway(FrameRenderer):
                 self.feed.wake()
         raise ConnectionError("Gateway presence stream ended")
 
+    async def _operating_updates(self, manager: BridgeManagement) -> None:
+        async with manager.watch_status_cache() as updates:
+            async for event in updates:
+                self.feed.status_update(event)
+                if "status_cache" not in self.feed.status:
+                    self.feed.status["status_cache"] = data(
+                        await manager.status_cache.stats()
+                    )
+        raise ConnectionError("Gateway operating status stream ended")
+
     async def _normal(
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
     ) -> None:
@@ -316,6 +330,11 @@ class Gateway(FrameRenderer):
             )
         )
         async with asyncio.TaskGroup() as tasks:
+            operating = (
+                tasks.create_task(self._operating_updates(manager))
+                if flags & BridgeFeature.NORMAL_STATUS_CACHE
+                else None
+            )
             presence = (
                 tasks.create_task(self._presence_updates(manager))
                 if flags & BridgeFeature.NORMAL_PRESENCE
@@ -340,6 +359,8 @@ class Gateway(FrameRenderer):
                     traced=has_trace,
                 )
             finally:
+                if operating:
+                    operating.cancel()
                 if presence:
                     presence.cancel()
                 if cache:

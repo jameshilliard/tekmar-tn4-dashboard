@@ -298,6 +298,24 @@ first lost frame, with its capture time, run-local `first_seq`, and count.
 A sudden process or power loss can lose the
 uncommitted batch. Captures contain device traffic: keep them private.
 
+### Testing whether status changes are announced
+
+The device dialog and MCP `operating_status` show the MCU's **last observed**
+operating values. These are separate from live traffic. To test whether
+snowmelt changes were announced, use the archived **tN4 TX** record IDs for
+two identical read-only status queries, the last matching reply's archive ID,
+and the exact source key of the replies:
+
+```sh
+uv run python tools/audit_announcements.py frames.sqlite3 FIRST_TX SECOND_TX LAST_RX PORT:SS:NN
+```
+
+The tool opens the archive read-only. It checks the same run, port, source,
+role and keys, including split replies, and refuses ambiguous intervals. It
+distinguishes an unprompted change from a difference first found on readback
+and from a key that did not change. A difference can also be a change during
+the read; an unchanged endpoint cannot rule out a missed transient.
+
 ### Viewfinder
 
 Open **Viewfinder → History** to browse newest-first by layer, captured decode
