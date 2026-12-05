@@ -39,12 +39,10 @@ from tekmar_tn4.wire_trace import observe_bridge_packets
 from . import operations
 from .compat import Compatibility
 from .device_blocks import refresh_blocks
-from .device_pages import edit_page
 from .devices import Inventory
 from .feed import Feed, Row
 from .firmware_watch import managed_gateway
 from .frame_renderer import FrameRenderer
-from .page_settings import PageChange
 from .presentation import data
 
 _LINK_CHECK_INTERVAL = 15
@@ -557,22 +555,6 @@ class Gateway(FrameRenderer):
                 return {"mode": mode, "errors": errors}
             if self.feed.status["connection"] != "online":
                 raise RuntimeError("Gateway is not connected")
-            if name == "page-setting":
-                if (
-                    not apply
-                    or self.vendor
-                    or self.mode != "normal"
-                    or not self.client
-                    or "block_transfers" not in self.feed.status.get("features", ())
-                ):
-                    raise ValueError(
-                        "Page changes require explicit Apply on a custom Normal-mode gateway"
-                    )
-                change = PageChange.model_validate(values)
-                async with asyncio.timeout(_OPERATION_TIMEOUT):
-                    return await edit_page(
-                        self.feed, BridgeManagement(self.client), change
-                    )
             if name == "refresh-blocks":
                 if (
                     apply

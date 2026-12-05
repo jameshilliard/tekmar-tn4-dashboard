@@ -91,7 +91,9 @@ Direction = Annotated[
 ]
 
 
-def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
+def diagnostics_server(
+    feed: Feed, pins: FramePins | None = None, *, operator_enabled: bool = False
+) -> MCPServer:
     mcp = MCPServer(
         "tekmarshark",
         log_level="WARNING",
@@ -111,6 +113,11 @@ def diagnostics_server(feed: Feed, pins: FramePins | None = None) -> MCPServer:
             "inspect archive_frame(include_layout=true), then viewfinder_pin with archive_id, frame_id, "
             "a factual note and optionally a zero-based physical wire byte. Give the user the returned path on this dashboard. "
             "Only pin tools edit presentation data; tools never send frames or change device settings."
+            + (
+                " An independently authorized operator endpoint is available at /mcp/operator for explicitly approved device changes."
+                if operator_enabled
+                else ""
+            )
         ),
     )
 
@@ -456,10 +463,13 @@ def _authority(value: str) -> tuple[str, int | None] | None:
 class McpAccess:
     """Check optional credentials and browser origins, and bound concurrent requests."""
 
-    def __init__(self, app: ASGIApp, token: str | None) -> None:
+    def __init__(
+        self, app: ASGIApp, token: str | None, *, timeout: int = _REQUEST_SECONDS
+    ) -> None:
         self.app = app
         self.token = f"Bearer {token}".encode() if token is not None else None
         self.active = 0
+        self.timeout = timeout
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = Headers(scope=scope)
@@ -501,7 +511,7 @@ class McpAccess:
 
         self.active += 1
         try:
-            async with asyncio.timeout(_REQUEST_SECONDS):
+            async with asyncio.timeout(self.timeout):
                 await self.app(scope, receive, track_response)
         except TimeoutError:
             if responded:

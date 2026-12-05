@@ -113,13 +113,19 @@ export class DeviceBlocks {
   }
 
   update(peer, status, job, connected) {
+    const online = connected && status.connection === "online";
+    if (this.online !== online) {
+      this.online = online;
+      this.generation++;
+      this.version = undefined;
+      this.screens?.show(null);
+    }
     if (this.screens && this.routeModel !== peer?.model) {
       this.routeModel = peer?.model;
       if (this.routeModel !== this.screens.template.model) this.screens.show(null);
     }
     const available = connected && peer?.node && status.connection === "online" &&
       status.mode === "normal" && status.features?.includes("block_transfers");
-    this.screens?.setAvailable(Boolean(available && peer.model === this.screens.template.model));
     this.canRefresh = available && job?.phase !== "reading";
     this.button.title = available ? "Read configuration blocks from this device" :
       "Requires a connected Normal-mode gateway and an observed native route";
@@ -132,7 +138,7 @@ export class DeviceBlocks {
       this.count.textContent = this.key;
       this.empty.hidden = false;
       this.empty.textContent = "Route no longer observed on this connection.";
-    } else if (this.version !== (peer.block_version ?? 0)) {
+    } else if (connected && this.version !== (peer.block_version ?? 0)) {
       this.version = peer.block_version ?? 0;
       this.load();
     }

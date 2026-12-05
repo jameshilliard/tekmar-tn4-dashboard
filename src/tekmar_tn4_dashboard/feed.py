@@ -20,7 +20,12 @@ from tekmar_tn4 import (
     TrpcMethod,
     TrpcPacket,
 )
+from tekmar_tn4.devices.state import BLOCK_UPDATE
+from tekmar_tn4.native_calendar import SCHEDULE_BLOCKS
+from tekmar_tn4.native_setpoint import SETPOINT_BLOCKS
 from tekmar_tn4.protocol.tn4 import BlockKey
+from tekmar_tn4.protocol.tn4.payloads import BLOCK_SELECTORS
+from tekmar_tn4.protocol.tn4.payloads.schedules import SCHEDULE_STATUS
 from tekmar_tn4.units import degh_to_fahrenheit
 
 from .endpoints import tn4_key
@@ -33,6 +38,14 @@ Row = dict[str, Any]
 HISTORY = 1200
 WINDOW = 60
 MAX_BLOCK_SAMPLES = 256
+_CONFIGURED_BLOCKS = SCHEDULE_BLOCKS | SETPOINT_BLOCKS
+_CONFIGURED_KEYS = tuple(
+    (block, selector)
+    for block in _CONFIGURED_BLOCKS
+    for selector in (
+        range(BLOCK_SELECTORS[block].mask + 1) if block in BLOCK_SELECTORS else (None,)
+    )
+)
 
 
 class PortTraffic(TypedDict):
@@ -190,7 +203,14 @@ class Feed:
         path = Tn4Path.from_frame(frame)
         key = tn4_key(path.port, path.subnet, path.node)
         self.presence.heard(key, time.time())
-        changes = self.tn4_state.observe(frame)
+        report = frame.message.block_report
+        # Both capture and directed replies must pass the same ordering check
+        # before changing the client's calendar or setpoint state.
+        changes = (
+            ()
+            if report and report.block_id in _CONFIGURED_BLOCKS
+            else self.tn4_state.observe(frame)
+        )
         peer = self.tn4_peer(key)
         if peer is None:
             self.peers[key] = peer = Tn4Peer(
@@ -198,8 +218,16 @@ class Feed:
             )
         peer.seen(f"0x{frame.message_id:03X}", time.time(), self.seq + 1)
         peer.reports[frame.message_id] = frame.message
-        if frame.message.block_report is not None:
+        if report is not None:
             self.remember_block(peer, frame)
+        if changes and frame.message_id in (BLOCK_UPDATE, SCHEDULE_STATUS):
+            cause = BlockSample(frame, time.monotonic())
+            for affected in changes:
+                target = self.tn4_peer(
+                    tn4_key(affected.port, affected.subnet, affected.node)
+                )
+                if target and self._retire_invalidated(target, cause):
+                    self._blocks_changed(target)
         for changed in set((*changes, path)):
             row = self.tn4_peer(tn4_key(changed.port, changed.subnet, changed.node))
             if row is not None:
@@ -244,10 +272,35 @@ class Feed:
             misses[slot] = True
             self._blocks_changed(peer)
 
+    def _retire_invalidated(self, peer: Tn4Peer, cause: BlockSample) -> bool:
+        """Follow the client's per-route revisions without touching the display cache."""
+        removed = False
+        for key in _CONFIGURED_KEYS:
+            revision = self.tn4_state.block_revision(peer.path, key)
+            prior = peer.invalidated.get(key)
+            if not revision or (prior and revision == prior[0]):
+                continue
+            if self.tn4_state.block(peer.path, *key) is not None:
+                continue
+            # Trace and directed replies can arrive in either order. A delayed
+            # invalidation must not roll back the timestamp of the row it retires.
+            cutoff = prior[1] if prior and prior[1].supersedes(cause) else cause
+            if (retired := peer.blocks.pop(key, None)) is not None:
+                if retired.elapsed_ms_since(cutoff) > 0:
+                    cutoff = retired
+                removed = True
+            peer.invalidated[key] = revision, cutoff
+        return removed
+
     def remember_block(self, peer: Tn4Peer, frame: Tn4Frame) -> None:
         """Keep one actual report per block/instance without synthesizing trace events."""
         report = frame.message.block_report
-        if report is None:
+        if (
+            report is None
+            or self.tn4_peer(peer.key) is not peer
+            or frame.port != peer.path.port
+            or Tn4Path.from_frame(frame) != peer.path
+        ):
             return
         slot = report.key
         samples = peer.blocks
@@ -256,12 +309,18 @@ class Feed:
         # Trace and the addressed response can carry the same observation.
         if previous and not current.supersedes(previous):
             return
+        invalidated = peer.invalidated.get(slot)
+        if invalidated and current.elapsed_ms_since(invalidated[1]) <= 0:
+            return
+        retired = False
+        if report.block_id in _CONFIGURED_BLOCKS and self.tn4_state.observe(frame):
+            retired = self._retire_invalidated(peer, current)
         answered = peer.unanswered.pop(slot, False)
         if slot not in samples and len(samples) >= MAX_BLOCK_SAMPLES:
             oldest = next(iter(samples))
             del samples[oldest]
         samples[slot] = current
-        if previous is None or previous.frame.body != frame.body or answered:
+        if previous is None or previous.frame.body != frame.body or answered or retired:
             self._blocks_changed(peer)
 
     def stock_report(self, packet: TrpcPacket) -> str | None:

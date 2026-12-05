@@ -593,7 +593,6 @@ class ServerTests(unittest.TestCase):
                 )
             for name in (
                 "device-setting",
-                "page-setting",
                 "raw-send",
                 "monitor",
                 "trpc",
@@ -611,33 +610,68 @@ class ServerTests(unittest.TestCase):
             )
             action.assert_awaited_once_with("inventory-read", {}, False)
 
-    def test_page_setting_requires_confirmation_apply_and_live_block_support(
+    def test_device_menu_requires_a_catalog_setting_and_live_block_support(
         self,
     ) -> None:
         client, gw = self.make_client()
         gw.client = AsyncMock(spec=TekmarTn4Client)
         gw.feed.status.update(connection="online", features=["block_transfers"])
-        op = {"name": "page-setting", "values": {}}
-        url = "/api/operations"
-        with patch("tekmar_tn4_dashboard.gateway.BridgeManagement") as manager:
+        path = Tn4Path(1, 0x23, 5)
+        for tick, report in enumerate(("00003f c1a201 d204 00", "030005 010003")):
+            msg = Tn4Message(0x2E7, path.address, bytes.fromhex(report))
+            key = gw.feed.observe(Tn4Frame(path.port, tick, msg.to_bytes()))
+        catalog = client.get(f"/api/peers/{key}/settings").json()
+        mode = next(s for s in catalog["settings"] if s["id"] == "thermostat.mode")
+        guide = client.get(f"/api/peers/{key}/blocks").json()["display_pages"]
+        self.assertEqual(guide["owner"], catalog["owner"])
+        menu_mode = next(
+            item
+            for menu in guide["menus"]
+            for item in menu["items"]
+            if item["label"] == "Mode"
+        )
+        self.assertEqual(menu_mode["block"], mode["block"])
+        self.assertNotIn("control", menu_mode)
+        change = {
+            "peer": key,
+            "owner": catalog["owner"],
+            "setting": mode["id"],
+            "baseline": mode["baseline"],
+            "value": 0,
+        }
+        # Even a fully specified, confirmed legacy request cannot dispatch a write.
+        legacy = {
+            "name": "page-setting",
+            "confirmed": True,
+            "apply": True,
+            "values": {**change, "setting": "mode", "period": ""},
+        }
+        with patch.object(gw, "action", new_callable=AsyncMock) as action:
             self.assertEqual(
-                client.post(url, json={**op, "apply": True}).status_code, 422
+                client.post("/api/operations", json=legacy).status_code, 422
             )
-            self.assertEqual(
-                client.post(url, json={**op, "confirmed": True}).status_code, 422
-            )
-            op.update(confirmed=True, apply=True)
-            self.assertEqual(
-                client.post(url, json=op).status_code, 422
-            )  # Missing fields.
-            gw.mode = "raw"
-            self.assertEqual(client.post(url, json=op).status_code, 422)
-            gw.mode = "normal"
-            gw.feed.status["features"] = []
-            self.assertEqual(client.post(url, json=op).status_code, 422)
-            gw.feed.status["connection"] = "offline"
-            self.assertEqual(client.post(url, json=op).status_code, 409)
-            manager.assert_not_called()
+            action.assert_not_awaited()
+
+        url = "/api/settings/preview"
+        self.assertEqual(client.post(url, json=change).status_code, 200)
+        for field, invalid in (
+            ("owner", "0" * 32),
+            ("setting", "thermostat.mode.wake"),
+            ("baseline", "00"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(
+                    client.post(url, json={**change, field: invalid}).status_code, 409
+                )
+        for mode_name, connection, features in (
+            ("raw", "online", ["block_transfers"]),
+            ("normal", "online", []),
+            ("normal", "offline", ["block_transfers"]),
+        ):
+            with self.subTest(mode=mode_name, connection=connection, features=features):
+                gw.mode = mode_name
+                gw.feed.status.update(connection=connection, features=features)
+                self.assertEqual(client.post(url, json=change).status_code, 409)
 
     def test_structured_tool_descriptors_include_subcommands_and_known_registers(
         self,

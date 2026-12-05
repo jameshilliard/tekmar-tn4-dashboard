@@ -5,14 +5,9 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import TypedDict
 
-from pydantic import BaseModel, ConfigDict
 from tekmar_tn4 import (
-    BridgeManagement,
     NativeWriteResult,
-    NativeWriteStatus,
-    ScheduleSetupChange,
     ThermostatMode,
-    ThermostatTargetChange,
     Tn4Frame,
 )
 from tekmar_tn4.native_schedule import ScheduleConfiguration, schedule_configurations
@@ -49,16 +44,6 @@ class PageControl(TypedDict):
     choices: tuple[float, ...]
     labels: dict[int, str]
     unit: str
-
-
-class PageChange(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
-    peer: str
-    owner: str
-    setting: str
-    period: str
-    baseline: str
-    value: float
 
 
 @lru_cache(maxsize=64)
@@ -260,81 +245,3 @@ def _remember_result(feed: Feed, peer: Tn4Peer, result: NativeWriteResult) -> No
         and batch.reports
     ):
         feed.remember_block(peer, batch.require_report())
-
-
-async def apply_page_change(
-    feed: Feed,
-    link: BridgeManagement,
-    peer: Tn4Peer,
-    block: int,
-    control: PageControl,
-    change: PageChange,
-) -> str:
-    if (
-        control["baseline"] != change.baseline
-        or change.period not in control["current"]
-        or change.value not in control["choices"]
-        or change.value == control["current"][change.period]
-    ):
-        raise ValueError(
-            "Setting changed or selection is unavailable; review the current values"
-        )
-    path = peer.path
-    frame = peer.blocks[block, None].frame
-    if change.setting in ("schedule", "events", "cycle"):
-        cfg = _schedule(peer, frame)
-        if cfg is None:
-            raise ValueError("Schedule setup is no longer available")
-        selected = int(
-            change.value
-        )  # Already validated against the offered enum values.
-        match change.setting:
-            case "schedule":
-                setup_change = ScheduleSetupChange(binding=ScheduleBinding(selected))
-            case "events":
-                setup_change = ScheduleSetupChange(daily_events=DailyEvents(selected))
-            case _:
-                setup_change = ScheduleSetupChange(cycle=ScheduleCycle(selected))
-        schedule = await link.configure_schedule(
-            path.port,
-            cfg.target,
-            setup_change,
-            expected_identity=peer.identity,
-            expected_config=cfg,
-            preview=False,
-        )
-        status, results = schedule.status, schedule.steps
-        if feed.tn4_peer(change.peer) is peer:
-            feed.remember_block(peer, schedule.before.setup)
-    else:
-        if change.setting == "mode":
-            result = await link.write_thermostat_mode(
-                path.port,
-                path.address,
-                ThermostatMode(int(change.value)),
-                expected_identity=peer.identity,
-                expected_report=frame,
-                preview=False,
-            )
-        else:
-            target = ThermostatTarget(block)
-            value = ThermostatTargetChange(
-                target, TargetSlot[change.period.upper()], change.value
-            )
-            result = await link.write_thermostat_target(
-                path.port,
-                path.address,
-                value,
-                expected_identity=peer.identity,
-                expected_report=frame,
-                preview=False,
-            )
-        status, results = result.status, (result,)
-    if feed.tn4_peer(change.peer) is peer:
-        for result in results:
-            _remember_result(feed, peer, result)
-    if status not in (NativeWriteStatus.CONFIRMED, NativeWriteStatus.UNCHANGED):
-        raise RuntimeError(
-            f"Change not verified: {status.value.replace('_', ' ')}; no automatic retry"
-        )
-    return status.value

@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import MutableHeaders
@@ -53,7 +54,10 @@ from .frame_pins import FramePins
 from .gateway import Gateway
 from .mcp_server import MCP_BODY_LIMIT, MCP_PATH, McpAccess, diagnostics_server
 from .operations import catalog
+from .operator_mcp import OPERATOR_MCP_PATH, operator_server
 from .peers import Tn4Peer
+from .settings_routes import settings_routes
+from .settings_service import APPLY_SECONDS, SettingsService
 from .viewfinder import viewfinder_routes
 
 
@@ -99,10 +103,21 @@ def create_app(
     operator_host: str | None = None,
     mcp_enabled: bool = True,
     mcp_token: str | None = None,
+    operator_mcp_token: str | None = None,
     frame_log: FrameLog | None = None,
 ) -> ASGIApp:
     if frame_log is not None and frame_log.read_only != (gateway is None):
         raise ValueError("A dashboard without a gateway opens its frame log read-only")
+    if operator_mcp_token is not None and (
+        not mcp_enabled
+        or gateway is None
+        or gateway.vendor
+        or not operator_mcp_token.strip()
+        or operator_mcp_token == mcp_token
+    ):
+        raise ValueError(
+            "Operator MCP requires a live custom gateway, MCP enabled and a separate operator credential"
+        )
     local_names = {socket.gethostname(), socket.getfqdn(), "localhost"}
     if operator_host:
         local_names.add(operator_host.lower())
@@ -121,10 +136,14 @@ def create_app(
         return gateway
 
     pins = FramePins(frame_log, feed.wake) if frame_log is not None else None
-    mcp = diagnostics_server(feed, pins) if mcp_enabled else None
-    mcp_http = (
-        mcp.streamable_http_app(
-            streamable_http_path=MCP_PATH,
+    settings = SettingsService(feed, gateway)
+    servers: list[tuple[MCPServer, Route]] = []
+
+    def mount_mcp(
+        server: MCPServer, path: str, key: str | None, *, operator: bool = False
+    ) -> None:
+        http = server.streamable_http_app(
+            streamable_http_path=path,
             stateless_http=True,
             json_response=True,
             max_request_body_size=MCP_BODY_LIMIT,
@@ -133,9 +152,28 @@ def create_app(
                 enable_dns_rebinding_protection=False
             ),
         )
-        if mcp is not None
-        else None
-    )
+        access = (
+            McpAccess(http, key, timeout=APPLY_SECONDS + 5)
+            if operator
+            else McpAccess(http, key)
+        )
+        servers.append((server, Route(path, access, methods=["GET", "POST", "DELETE"])))
+
+    if mcp_enabled:
+        mount_mcp(
+            diagnostics_server(
+                feed, pins, operator_enabled=operator_mcp_token is not None
+            ),
+            MCP_PATH,
+            mcp_token,
+        )
+        if operator_mcp_token is not None:
+            mount_mcp(
+                operator_server(settings),
+                OPERATOR_MCP_PATH,
+                operator_mcp_token,
+                operator=True,
+            )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -143,8 +181,8 @@ def create_app(
             if frame_log is not None:
                 await stack.enter_async_context(frame_log)
                 feed.presence.prior = await frame_log.previous_sources()
-            if mcp is not None:
-                await stack.enter_async_context(mcp.session_manager.run())
+            for server, _route in servers:
+                await stack.enter_async_context(server.session_manager.run())
             if gateway is None:
                 yield
                 return
@@ -166,14 +204,7 @@ def create_app(
     )
     assets = Path(__file__).parent / "static"
     app.include_router(viewfinder_routes(pins))
-    if mcp_http is not None:
-        app.router.routes.append(
-            Route(
-                MCP_PATH,
-                McpAccess(mcp_http, mcp_token),
-                methods=["GET", "POST", "DELETE"],
-            )
-        )
+    app.router.routes.extend(route for _server, route in servers)
     app.mount("/static", StaticFiles(directory=assets), name="static")
 
     @app.get("/")
@@ -362,6 +393,8 @@ def create_app(
     async def authenticate() -> dict[str, bool]:
         return {"operator": True}
 
+    app.include_router(settings_routes(settings, operator))
+
     @app.post("/api/operations", dependencies=[Depends(operator)])
     async def operate(op: Operation) -> dict[str, Any]:
         if op.name in {"refresh-blocks", "inventory-read"}:
@@ -379,7 +412,6 @@ def create_app(
                 "inventory-read",
                 "refresh-blocks",
                 "device-setting",
-                "page-setting",
             }:
                 result = await live().action(op.name, op.values, op.apply)
             else:

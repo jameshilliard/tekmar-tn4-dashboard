@@ -24,9 +24,14 @@ from tekmar_tn4 import (
     TxStatus,
 )
 
-from tekmar_tn4_dashboard.device_pages import ScreenItem, display_pages, edit_page
+from tekmar_tn4_dashboard.device_pages import ScreenItem, display_pages
 from tekmar_tn4_dashboard.feed import Feed
-from tekmar_tn4_dashboard.page_settings import PageChange
+from tekmar_tn4_dashboard.peers import Tn4Peer
+from tekmar_tn4_dashboard.setting_catalog import (
+    Setting,
+    apply_setting,
+    inspect_settings,
+)
 
 
 class DevicePageTests(unittest.IsolatedAsyncioTestCase):
@@ -55,6 +60,15 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
             item["label"]: item for menu in guide["menus"] for item in menu["items"]
         }
 
+    @property
+    def peer(self) -> Tn4Peer:
+        peer = self.feed.tn4_peer(self.key)
+        assert peer is not None
+        return peer
+
+    def settings(self) -> dict[str, Setting]:
+        return {s.id: s for s in inspect_settings(self.peer)}
+
     def test_model_specific_pages_and_supported_slots_only(self) -> None:
         self.identify(107201, 1234)
         self.observe(bytes.fromhex("050014 2f25"))  # Occupied and Away, no Wake.
@@ -67,25 +81,23 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items["Sensor 1"]["values"], {"": "Floor"})
         self.assertEqual(items["Sensor 2"]["values"], {"": "Unknown (254)"})
         self.assertNotIn("Set cool room", items)
-        self.assertIsNone(items["Set room"]["control"])  # Packed, not a write baseline.
-        self.assertIsNone(items["Sensor 1"]["control"])
-        peer = self.feed.tn4_peer(self.key)
-        assert peer is not None
-        self.feed.block_unanswered(peer, (5, None))
+        # A compact read can fill the display but is not a positional write baseline.
+        editable = {s.block for s in self.settings().values()}
+        self.assertNotIn(items["Set room"]["block"], editable)
+        self.assertNotIn(items["Sensor 1"]["block"], editable)
+        self.feed.block_unanswered(self.peer, (5, None))
         stale = self.items("532")["Set room"]
         self.assertEqual(stale["state"], "Last report · no reply")
         self.assertEqual(stale["values"], items["Set room"]["values"])
         self.assertEqual(self.items("530")["Set heat room"]["values"], {})
-        self.assertIsNone(display_pages("999", peer))
+        self.assertIsNone(display_pages("999", self.peer))
 
     def test_display_unit_follows_supported_route_preferences_without_changing_targets(
         self,
     ) -> None:
         self.identify(107201, 1234)
         self.observe(bytes.fromhex("05001f 2828282828"))
-        peer = self.feed.tn4_peer(self.key)
-        assert peer is not None
-        baseline = self.items("532")["Set room"]["control"]
+        setting = self.settings()["thermostat.heat.wake"]
         for report, unit, expected in (
             ("140002 fe00", "F", "68 °F"),  # Positional: ignore padding.
             ("140002 01", "C", "20.0 °C"),  # Compact, same device and target.
@@ -93,10 +105,12 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
             ("140001 01", None, "68 °F / 20.0 °C"),  # Access, not units.
         ):
             self.observe(bytes.fromhex(report))
-            self.assertEqual(peer.summary()["display_unit"], unit)
+            self.assertEqual(self.peer.summary()["display_unit"], unit)
             item = self.items("532")["Set room"]
             self.assertEqual(item["values"]["Wake"], expected)
-            self.assertEqual(item["control"], baseline)
+            self.assertEqual(
+                self.settings()[setting.id].model_dump(), setting.model_dump()
+            )
 
     def test_absent_empty_unknown_and_zero_are_distinct(self) -> None:
         self.identify(105102, 1222)
@@ -112,39 +126,26 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(items["Schedule"]["values"], {"": "Member 1"})
         self.assertEqual(items["Event per day"]["values"], {"": "4"})
         self.assertEqual(items["24 hour / 7 day"]["values"], {"": "7 day"})
-        self.assertIsNone(items["Mode"]["control"])
-        self.assertIsNone(items["Schedule"]["control"])
-
-    def change(self, label: str, period: str, value: float) -> PageChange:
-        peer = self.feed.tn4_peer(self.key)
-        assert peer and peer.model
-        control = self.items(peer.model)[label]["control"]
-        assert control
-        return PageChange(
-            peer=self.key,
-            owner=peer.owner.hex,
-            setting=control["setting"],
-            period=period,
-            baseline=control["baseline"],
-            value=value,
-        )
+        settings = self.settings()
+        self.assertNotIn("thermostat.mode", settings)
+        self.assertNotIn("schedule.heat.binding", settings)
 
     async def test_exact_period_and_only_real_readback_updates_display(self) -> None:
         self.identify(107201, 1234)
         self.observe(bytes.fromhex("05001f 2c202a2521"))
-        peer = self.feed.tn4_peer(self.key)
-        assert peer
+        peer = self.peer
         before = peer.blocks[5, None].frame
         msg = Tn4Message(0x2E7, peer.path.address, bytes.fromhex("05001f 2c202b2521"))
         after = Tn4Frame(peer.path.port, 15, msg.to_bytes())
-        change = self.change("Set room", "Occupied", 21.5)
+        setting = self.settings()["thermostat.heat.occupied"]
         link = AsyncMock(spec=BridgeManagement)
         link.write_thermostat_target.return_value = NativeWriteResult(
             NativeWriteStatus.UNCONFIRMED, before, msg
         )
-        with self.assertRaisesRegex(RuntimeError, "not verified"):
-            await edit_page(self.feed, link, change)
+        with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+            await apply_setting(self.feed, link, peer, setting, 21.5)
         self.assertIs(before, peer.blocks[5, None].frame)
+        link.write_thermostat_target.assert_awaited_once()
         batch = NativeBlockBatch(
             peer.path.port,
             Tn4BlockQuery(peer.path.address, 5),
@@ -154,7 +155,9 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
         link.write_thermostat_target.return_value = NativeWriteResult(
             NativeWriteStatus.CONFIRMED, before, msg, readback=batch
         )
-        self.assertEqual(await edit_page(self.feed, link, change), "confirmed")
+        self.assertEqual(
+            await apply_setting(self.feed, link, peer, setting, 21.5), "confirmed"
+        )
         link.write_thermostat_target.assert_awaited_with(
             peer.path.port,
             peer.path.address,
@@ -164,33 +167,29 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
             preview=False,
         )
         self.assertIs(after, peer.blocks[5, None].frame)
-        with self.assertRaisesRegex(ValueError, "review"):
-            await edit_page(self.feed, link, change)
+        self.assertEqual(
+            self.items("532")["Set room"]["values"]["Occupied"], "70.7 °F / 21.5 °C"
+        )
+        with self.assertRaises(ValueError):
+            await apply_setting(self.feed, link, peer, setting, 22)
         self.assertEqual(link.write_thermostat_target.await_count, 2)
 
     async def test_mode_options_route_lifetime_and_misses_guard_writes(self) -> None:
         self.identify(107201, 1234)
         self.observe(bytes.fromhex("030005 010003"))
-        mode = self.items("532")["Mode"]["control"]
-        assert mode
-        self.assertEqual(mode["choices"], (ThermostatMode.OFF, ThermostatMode.HEAT))
-        change = self.change("Mode", "", 0)
+        mode = self.settings()["thermostat.mode"]
+        self.assertEqual(
+            [c.value for c in mode.choices], [ThermostatMode.OFF, ThermostatMode.HEAT]
+        )
         link = AsyncMock(spec=BridgeManagement)
-        peer = self.feed.tn4_peer(self.key)
-        assert peer
+        peer = self.peer
         frame = peer.blocks[3, None].frame
         link.write_thermostat_mode.return_value = NativeWriteResult(
             NativeWriteStatus.UNCHANGED, frame, frame.message
         )
-        for bad in (
-            {"value": 3},
-            {"period": "Wake"},
-            {"baseline": ""},
-            {"setting": "sensor1"},
-        ):
-            with self.assertRaises(ValueError):
-                await edit_page(self.feed, link, change.model_copy(update=bad))
-        await edit_page(self.feed, link, change)
+        with self.assertRaises(ValueError):
+            await apply_setting(self.feed, link, peer, mode, ThermostatMode.AUTO)
+        await apply_setting(self.feed, link, peer, mode, ThermostatMode.OFF)
         link.write_thermostat_mode.assert_awaited_once_with(
             peer.path.port,
             peer.path.address,
@@ -200,22 +199,26 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
             preview=False,
         )
         self.feed.block_unanswered(peer, (3, None))
-        self.assertIsNone(self.items("532")["Mode"]["control"])
+        self.assertNotIn(mode.id, self.settings())
         with self.assertRaises(ValueError):
-            await edit_page(self.feed, link, change)
+            await apply_setting(self.feed, link, peer, mode, ThermostatMode.OFF)
         self.feed.reset_sources()
         self.identify(107201, 1234)
         self.observe(frame.message.payload)
-        with self.assertRaisesRegex(ValueError, "route changed"):
-            await edit_page(self.feed, link, change)
+        self.assertEqual(self.settings()[mode.id].baseline, mode.baseline)
+        self.assertNotEqual(self.peer.owner, peer.owner)
+        for old_or_new in (peer, self.peer):
+            with self.assertRaises(ValueError):
+                await apply_setting(
+                    self.feed, link, old_or_new, mode, ThermostatMode.OFF
+                )
         self.assertEqual(link.write_thermostat_mode.await_count, 1)
 
     async def test_schedule_format_requires_its_owner_and_exact_setup(self) -> None:
         self.identify(105102, 1222)
         self.observe(bytes.fromhex("0f001f 010000010000"))
-        peer = self.feed.tn4_peer(self.key)
-        assert peer
-        change = self.change("Event per day", "", DailyEvents.FOUR)
+        peer = self.peer
+        events = self.settings()["schedule.heat.events"]
         link = AsyncMock(spec=BridgeManagement)
 
         def configure(
@@ -240,37 +243,48 @@ class DevicePageTests(unittest.IsolatedAsyncioTestCase):
 
         link.configure_schedule.side_effect = configure
         with self.assertRaisesRegex(RuntimeError, "baseline changed"):
-            await edit_page(self.feed, link, change)
+            await apply_setting(self.feed, link, peer, events, DailyEvents.FOUR)
         self.observe(bytes.fromhex("0f001f 060000010000"))
-        items = self.items("553")
-        self.assertIsNotNone(items["Schedule"]["control"])
-        self.assertIsNone(items["Event per day"]["control"])
-        self.assertIsNone(items["24 hour / 7 day"]["control"])
+        settings = self.settings()
+        self.assertIn("schedule.heat.binding", settings)
+        self.assertNotIn(events.id, settings)
+        self.assertNotIn("schedule.heat.cycle", settings)
+        with self.assertRaises(ValueError):
+            await apply_setting(self.feed, link, peer, events, DailyEvents.FOUR)
         self.assertEqual(link.configure_schedule.await_count, 1)
 
     def test_targets_require_equipment_and_representable_reported_slots(self) -> None:
         self.identify(105102, 1222)
         self.observe(bytes.fromhex("a4001f 001419ff50"))
-        self.assertIsNone(self.items("553")["Humidity minimum"]["control"])
+        self.assertNotIn("thermostat.humidify.wake", self.settings())
         self.observe(bytes.fromhex("a30001 01"))
-        control = self.items("553")["Humidity minimum"]["control"]
-        assert control
-        self.assertEqual(control["choices"], (0, *range(20, 81)))
-        self.assertNotIn("Sleep", control["current"])
-        self.assertEqual(control["current"]["Wake"], 0)
+        settings = self.settings()
+        humidity = settings["thermostat.humidify.wake"]
+        self.assertEqual(
+            [v for v in range(101) if humidity.accepts(v)], [0, *range(20, 81)]
+        )
+        self.assertFalse(humidity.accepts(20.5))
+        self.assertNotIn("thermostat.humidify.sleep", settings)
+        self.assertEqual(humidity.current, 0)
         self.observe(bytes.fromhex("07003f 28292a2b2c32"))
-        self.assertIsNone(self.items("553")["Set floor"]["control"])
+        self.assertNotIn("thermostat.floor.wake", self.settings())
         self.observe(bytes.fromhex("0d0002 02"))
-        control = self.items("553")["Set floor"]["control"]
-        assert control
-        self.assertEqual(max(control["choices"]), 25)
+        floor = self.settings()["thermostat.floor.wake"]
+        self.assertTrue(floor.accepts(25))
+        self.assertFalse(floor.accepts(25.5))
 
     def test_snow_and_outdoor_measurements_use_decoded_units(self) -> None:
         self.identify(105801, 1226)
         self.observe(bytes.fromhex("7200030000"))
+        self.observe(bytes.fromhex("7400030000"))
+        self.observe(bytes.fromhex("7500035a00"))
+        self.observe(bytes.fromhex("7900037800"))
         self.observe(bytes.fromhex("d0000102"))
         items = self.items("654")
         self.assertEqual(items["Idling"]["values"], {"": "Off"})
+        self.assertEqual(items["Manual melt run time"]["values"], {"": "0 min"})
+        self.assertEqual(items["Additional melt time"]["values"], {"": "1 h 30 min"})
+        self.assertEqual(items["Storm run time"]["values"], {"": "2 h"})
         self.assertEqual(items["Application mode"]["values"], {"": "Mixing"})
         self.feed.reset_sources()
         self.identify(103301, 1191)

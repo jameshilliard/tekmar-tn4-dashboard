@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TypedDict
 
-from tekmar_tn4 import BridgeManagement
 from tekmar_tn4.protocol.tn4.payloads.layouts import SnowmeltBlock
 from tekmar_tn4.protocol.tn4.payloads.sensors import ROOM_STATS, SETUP, SensorRole
 from tekmar_tn4.protocol.tn4.payloads.thermostat import (
@@ -14,8 +13,6 @@ from tekmar_tn4.protocol.tn4.payloads.thermostat import (
     ThermostatTarget,
 )
 
-from .feed import Feed
-from .page_settings import PageChange, PageControl, PageSettings, apply_page_change
 from .peers import DisplayUnit, Tn4Peer
 
 _MANUAL = "https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/"
@@ -42,7 +39,6 @@ class ScreenItem(TypedDict):
     block: int
     values: dict[str, str]
     state: str
-    control: PageControl | None
 
 
 class ScreenMenu(TypedDict):
@@ -241,6 +237,24 @@ _GUIDES = {
                         SnowmeltBlock.STORM_SETPOINT,
                         "storm_setpoint_f",
                     ),
+                    Item(
+                        "Manual melt run time",
+                        "Duration of a manually started melt.",
+                        SnowmeltBlock.MELT_RUN_TIME,
+                        "melt_run_time_minutes",
+                    ),
+                    Item(
+                        "Additional melt time",
+                        "How long melting continues after the snow/ice sensor dries.",
+                        SnowmeltBlock.ADDITIONAL_MELT_TIME,
+                        "additional_melt_time_minutes",
+                    ),
+                    Item(
+                        "Storm run time",
+                        "How long the control maintains the storm preheat target.",
+                        SnowmeltBlock.STORM_TIME,
+                        "storm_time_minutes",
+                    ),
                 ),
             ),
             Menu(
@@ -298,6 +312,17 @@ def _values(
             values[slot.name.capitalize()] = text
         return values
     reported = fields.get(item.field)
+    if item.field.endswith("_minutes") and isinstance(reported, int):
+        hours, minutes = divmod(reported, 60)
+        duration = " ".join(
+            part
+            for part in (
+                f"{hours} h" if hours else "",
+                f"{minutes} min" if minutes or not hours else "",
+            )
+            if part
+        )
+        return {"": duration}
     if item.field == "daily_event_count" and isinstance(reported, int):
         return {"": str(reported)}
     if item.field == "schedule_cycling_rate_name" and reported in (
@@ -334,9 +359,6 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
         return None
     source = peer if peer and peer.model == model else None
     unit = source.display_unit if source else None
-    settings = (
-        PageSettings(source) if source and source.family == "thermostat" else None
-    )
     manual, menus = guide
     pages: list[ScreenMenu] = []
     decoded: dict[int, dict[str, str | int | float]] = {}
@@ -368,9 +390,6 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
                     "block": int(item.block),
                     "values": values,
                     "state": state,
-                    "control": settings.control(item.block, item.field)
-                    if settings and values and not missed
-                    else None,
                 }
             )
         pages.append({"name": menu.name, "page": menu.page, "items": items})
@@ -381,18 +400,3 @@ def display_pages(model: str | None, peer: Tn4Peer | None = None) -> ScreenGuide
         "manual": _MANUAL + manual,
         "menus": pages,
     }
-
-
-async def edit_page(feed: Feed, link: BridgeManagement, change: PageChange) -> str:
-    peer = feed.tn4_peer(change.peer)
-    if not peer or peer.owner.hex != change.owner or not peer.identity:
-        raise ValueError("Device route changed; reopen the thermostat")
-    guide = display_pages(peer.model, peer)
-    for menu in guide["menus"] if guide else ():
-        for item in menu["items"]:
-            control = item["control"]
-            if control and control["setting"] == change.setting:
-                return await apply_page_change(
-                    feed, link, peer, item["block"], control, change
-                )
-    raise ValueError("Setting is no longer editable on this thermostat")

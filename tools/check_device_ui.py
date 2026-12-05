@@ -271,6 +271,9 @@ def main() -> None:
                 patch(
                     "tekmar_tn4_dashboard.gateway.BridgeManagement", autospec=True
                 ) as manager,
+                patch(
+                    "tekmar_tn4_dashboard.settings_service.BridgeManagement", manager
+                ),
                 serve(Path(temp) / f"{width}.sqlite3", gateway) as url,
             ):
                 manager.return_value.read_block_group.side_effect = partial(
@@ -413,30 +416,24 @@ def main() -> None:
                         guide.get_by_role("heading", name="Adjust", exact=True)
                     ).to_be_focused()
                     assert guide.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
-                    edit = heat.get_by_role(
-                        "button", name="Edit Set heat room · Unoccupied", exact=True
-                    )
-                    edit.click()
-                    form = heat.get_by_role(
-                        "form", name="Edit Set heat room · Unoccupied"
-                    )
+                    form = modal.get_by_role("region", name="Device settings")
+                    heat.get_by_role("button", name="Room heating: Unoccupied").click()
                     expect(form.locator("output")).to_have_text("18.5 °C / 65.3 °F")
                     expect(
                         form.get_by_role("button", name="Review change")
                     ).to_be_disabled()
                     form.get_by_role(
-                        "button", name="Increase Set heat room · Unoccupied"
+                        "button", name="Increase Room heating: Unoccupied"
                     ).click()
                     expect(form.locator("output")).to_have_text("19 °C / 66.2 °F")
                     form.get_by_role("button", name="Review change").click()
-                    confirm = page.locator("#confirm")
-                    expect(confirm).to_contain_text(
-                        "18.5 °C / 65.3 °F → 19 °C / 66.2 °F"
+                    native_review = form.get_by_role(
+                        "region", name="Review setting change"
                     )
-                    expect(confirm).to_contain_text("Port 1 · Subnet 19 · Node 3")
-                    confirm.get_by_role(
-                        "button", name="Cancel", exact=True
-                    ).last.click()
+                    expect(native_review).to_contain_text("18.5 °C / 65.3 °F")
+                    expect(native_review).to_contain_text("19 °C / 66.2 °F")
+                    expect(native_review).to_contain_text("Port 1 · Subnet 19 · Node 3")
+                    native_review.get_by_role("button", name="Back").click()
                     expect(form).to_be_visible()
                     writer.assert_not_awaited()
                     assert not calls and len(loads) == 1
@@ -446,10 +443,11 @@ def main() -> None:
                             path=args.screenshots / f"device-pages-{width}.png"
                         )
                     form.get_by_role("button", name="Review change").click()
-                    confirm.get_by_role("button", name="Confirm and run").click()
-                    expect(
-                        guide.get_by_role("status", exact=True).first
-                    ).to_contain_text("Device confirmed")
+                    native_review.get_by_role("button", name="Apply change").click()
+                    expect(form.locator(".rs-feedback")).to_contain_text(
+                        "Device confirmed"
+                    )
+                    modal.get_by_role("button", name="Device pages", exact=True).click()
                     expect(
                         heat.locator("dd").filter(has_text="66.2 °F / 19.0 °C")
                     ).to_be_visible()
@@ -711,7 +709,7 @@ def main() -> None:
                     modal.get_by_role("button", name="Device pages", exact=True).click()
                     expect(guide).to_contain_text("No confirmed tN4 source")
                     expect(guide.locator('[data-observed="true"]')).to_have_count(0)
-                    expect(guide.locator("button.screen-tool")).to_have_count(0)
+                    expect(guide.locator(".rs-links button")).to_have_count(0)
                     modal.get_by_role(
                         "button", name="Configuration", exact=True
                     ).click()
@@ -756,19 +754,11 @@ def main() -> None:
                         f'[data-device="tha:{other_address}"] button'
                     ).first.click()
                     expect(modal.locator(".device-switch button")).to_have_text(
-                        ["Blocks", "Gateway settings", "Traffic"]
+                        ["Configuration", "Traffic"]
                     )
                     expect(
-                        modal.get_by_role(
-                            "region", name="Gateway settings", include_hidden=True
-                        )
-                    ).to_be_hidden()
-                    modal.get_by_role(
-                        "button", name="Gateway settings", exact=True
-                    ).click()
-                    expect(
-                        modal.get_by_role("heading", name="Gateway settings")
-                    ).to_be_visible()
+                        modal.get_by_role("region", name="Device settings")
+                    ).to_contain_text("No confirmed tN4 route")
                     modal.get_by_role("button", name="Close details").click()
                     page.get_by_role(
                         "button", name="Read inventory and configuration"
@@ -780,19 +770,21 @@ def main() -> None:
                     inventory.assert_awaited_once()
                     page.locator(f'[data-device="{peer_key}"] button').first.click()
                     modal.get_by_role("button", name="Device pages", exact=True).click()
-                    guide.get_by_role("button", name="Edit Mode", exact=True).click()
-                    form = guide.get_by_role("form", name="Edit Mode", exact=True)
-                    mode_select = form.get_by_role("combobox", name="Mode")
+                    guide.get_by_role(
+                        "button", name="Operating mode", exact=True
+                    ).click()
+                    mode_select = form.get_by_role(
+                        "combobox", name="Proposed Operating mode"
+                    )
                     expect(mode_select).to_have_value("1")
                     expect(mode_select.locator("option")).to_have_text(
-                        ["Heat", "Off", "Vent"]
+                        ["Off", "Heat", "Vent"]
                     )
                     mode_select.select_option("0")
                     form.get_by_role("button", name="Review change").click()
-                    expect(confirm).to_contain_text("Heat → Off")
-                    confirm.get_by_role(
-                        "button", name="Cancel", exact=True
-                    ).last.click()
+                    expect(native_review).to_contain_text("Heat")
+                    expect(native_review).to_contain_text("Off")
+                    native_review.get_by_role("button", name="Back").click()
                     manager.return_value.write_thermostat_mode.assert_not_awaited()
                     modal.get_by_role("button", name="Show in trace").click()
                     expect(page.locator("#endpoint-filter")).to_have_value(peer_key)

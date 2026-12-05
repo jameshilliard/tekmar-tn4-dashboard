@@ -147,6 +147,16 @@ unanswered blocks stay read-only here. The dashboard checks the live
 identity and block before writing and reports the device's readback, not
 just a link acknowledgment.
 
+Open **Configuration** in a device dialog and use **Settings** to edit by
+name and unit, including on devices without a front-panel guide. On a
+654, **Additional melt time** is the time to continue melting after the
+sensor dries, not the slab target or the manual melt duration. Select a
+value and review the device, route and old and new values before applying.
+A missing editor means that a write has not been verified for the observed
+device and configuration; it does not mean the device lacks the setting.
+See [device configuration coverage](docs/device-configuration.md) for the
+supported families and model-specific limits.
+
 Gray rows are model-specific read candidates, not confirmed features. **Not yet
 queried** means no report or completed dashboard read on this connection;
 **No reply** means a dashboard read completed without a report. A thermostat
@@ -231,11 +241,36 @@ Capture loss and history eviction are reported separately.
 MCP is enabled by default. Use `--no-mcp` to disable the endpoint or
 `--mcp-key-file PATH` to require a separate diagnostics bearer key. Clients
 send that key via `Authorization: Bearer <key>`; it does not grant operator
-access. Agents with MCP access can edit shared pins, not device settings.
+access. Agents connected to `/mcp` can edit shared pins, not device settings.
 Notes and pinned frames are visible to dashboard viewers. Use any hostname or IP address that reaches the dashboard, including
 a VPN alias. MCP does not resolve or allowlist hostnames. When a client
 sends an Origin, it must match the requested scheme, host and port. Keep
 this service on a trusted network or configure a diagnostics key.
+
+### Agent configuration
+
+To let an agent change end-device settings, run the live custom dashboard
+with `--operator-mcp-key-file PATH` (or set `TEKMAR_OPERATOR_MCP_KEY_FILE`).
+The dashboard creates a private key file if absent. Use a separate key from
+diagnostics. Connect a second Streamable HTTP MCP client to `/mcp/operator`
+on the dashboard port using that key as a bearer token. Use a trusted local
+connection, VPN or HTTPS; do not send bearer credentials over an untrusted
+unencrypted link. The browser stays unlocked by default and `/mcp` stays
+passive. Replay-only dashboards do not expose the operator server.
+
+1. Call `configuration_devices` and select the intended physical route.
+2. Call `device_settings` for that route. Use an exact setting ID for a full
+   choice list. Copy its owner and baseline; do not construct wire values.
+   If reports are missing or stale, explicitly call `refresh_device_settings`
+   to request the known blocks from that device, then inspect the result again.
+3. Call `preview_setting`. It only creates a temporary review. Show the
+   device, route and old and new labeled values to the operator.
+4. After explicit approval, call `apply_setting` once with that ticket and
+   `confirmed=true`. Success requires device readback. If the device changes,
+   a ticket expires, or the result is uncertain, inspect again. Do not retry a
+   write automatically. These tools do not offer raw frames, gateway mode
+   changes, equipment start commands or firmware updates. Changing a setpoint
+   or operating mode can still cause the equipment to call for heat or cooling.
 
 ## Record and replay
 

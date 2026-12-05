@@ -15,16 +15,6 @@
 .screen-values dt { font-size: .73rem; }
 .screen-values .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 .screen-values dd { font: 600 .91rem var(--mono); }
-.screen-values dd, .screen-stepper { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
-.screen-tool { display: inline-grid; place-items: center; width: 1.85rem; height: 1.85rem; padding: .32rem; }
-.screen-tool img { width: 1rem; height: 1rem; }
-.screen-editor { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .65rem; padding: .45rem .65rem; background: #f1f6f8; border-inline-start: 3px solid #28708a; }
-.screen-edit-title { font-size: .86rem; }
-.screen-editor output { font: 600 .85rem var(--mono); text-align: center; }
-.screen-editor select, .screen-editor button { min-height: 2rem; }
-.screen-feedback:not(:empty) { grid-column: 1 / -1; margin-block: .25rem; font-weight: 600; color: #175b43; }
-.screen-feedback:empty { display: none; }
-.screen-feedback[data-error="true"] { color: #962b23; }
 .screen-item[data-observed="false"] .screen-lcd { color: #53605c; border-color: #b9c5bf; background: #f0f3f2; }
 .screen-notes { align-self: center; font-size: .9rem; }
 .screen-origin { gap: .3rem .5rem; align-items: center; color: var(--muted); font-size: .78rem; margin-top: .3rem; }

@@ -12,6 +12,7 @@ import { ClientInspector } from "./client-trace.js";
 import { wireDiagram } from "./wire.js";
 import { BlockList, DeviceBlocks } from "./device-blocks.js";
 import { DevicePages } from "./device-pages.js";
+import { PeerSettings } from "./peer-settings.js";
 import { ThermostatSettings } from "./thermostat-settings.js";
 import { settingTemperature, temperatureText } from "./temperature.js";
 import { periodName } from "./gateway-readings.js";
@@ -66,6 +67,7 @@ let paused = false,
   key = "",
   pending = null,
   connected = false,
+  snapshotReady = false,
   retry = 500,
   busy = false;
 const rows = (body, data, empty, width, cells, click) => {
@@ -477,15 +479,14 @@ function showCards(peers, search) {
       [status.mode, status.connection].filter(Boolean),
       () => {
         const s = shown.status;
-        openDetail(s.model ? `tekmar ${s.model} · Gateway` : "tN4 gateway", [
-          el("h3", "Gateway configuration"),
-          fieldDiagram(s),
-          trafficPanel(null, (key) => traceTabs.devices.name(key)),
-          btn("Open diagnostics", () => {
-            $("#detail").close();
-            setPage("diagnostics");
-          }),
-        ]);
+        openDetail(s.model ? `tekmar ${s.model} · Gateway` : "tN4 gateway", [deviceSections([
+          ["Configuration", [el("h3", "Gateway configuration"), fieldDiagram(s),
+            btn("Open diagnostics", () => {
+              $("#detail").close();
+              setPage("diagnostics");
+            })]],
+          ["Traffic", [trafficPanel(null, key => traceTabs.devices.name(key))]],
+        ])]);
       },
     );
   }
@@ -545,10 +546,30 @@ function controlPaths(group) {
     (p) => [p.port, hex(p.subnet), hex(p.node), p.software_version || "—", number(p.count)],
     peerDetails,
   );
-  openDetail("tekmar " + group.model + " · Network paths", [table]);
+  openDetail("tekmar " + group.model + " · Network paths", [deviceSections([
+    ["Configuration", [el("h3", "Settings"), el("p", "Select a physical route to view its settings.", "meta"), table]],
+  ])]);
 }
 const blockPanels = new Set();
 let openThermostat = null;
+let openSettings = null;
+function settingsSection(resolve) {
+  openSettings?.dispose();
+  openSettings = new PeerSettings(resolve, {authorize: canRun, send: operatorPost, openPeer: peerDetails});
+  return openSettings;
+}
+function inventorySettingsRoute(d) {
+  const row = d && state.devices.find(device => device.key === d.key);
+  if (!row || row.owner !== d.owner || row.port !== d.port || row.model !== d.model || row.address !== d.address)
+    return {reason: "No confirmed tN4 route for this inventory entry."};
+  // An unidentified second candidate also makes the inventory address ambiguous.
+  const matches = state.peers.filter(p => p.node > 0 && p.port === d.port && p.address === d.address &&
+    (p.model === d.model || !(p.model || p.family)));
+  const candidates = matches.filter(p => d.model && p.model === d.model);
+  if (matches.length === 1 && candidates.length === 1) return {peer: candidates[0]};
+  if (matches.length > 1) return {reason: "Multiple tN4 routes match this inventory address.", candidates};
+  return {reason: "No confirmed tN4 route for this inventory entry."};
+}
 const noBlockSlots = new Map();
 function placeRouteSettings(view) {
   const d = view.device;
@@ -557,9 +578,12 @@ function placeRouteSettings(view) {
   const slots = matches.length === 1 && matches[0].key === view.route ? view.routeSlots : noBlockSlots;
   if (slots !== view.slots) view.place(slots);
 }
-function blockSection(peer, onRows, screens) {
+function blockSection(peer, onRows, screens, settings) {
   const panel = new DeviceBlocks(peer, (source, report) =>
-    runOperation({ name: "refresh-blocks", values: { peer: source } }, report), onRows, screens);
+    runOperation({ name: "refresh-blocks", values: { peer: source } }, report), slots => {
+      onRows?.(slots);
+      settings.place(peer.key, slots);
+    }, screens);
   blockPanels.add(panel);
   return panel.root;
 }
@@ -579,12 +603,17 @@ function updateBlockPanels() {
       }
     }
   }
+  if (openSettings) {
+    if (!openSettings.open) { openSettings.dispose(); openSettings = null; }
+    else openSettings.update(connected && snapshotReady, state.status);
+  }
   for (const p of blockPanels) {
     if (!$("#detail").open || !p.root.isConnected) blockPanels.delete(p);
     else p.update(state.peers.find((peer) => peer.key === p.key), state.status, state.block_refresh, connected);
   }
   updateRefreshButtons();
 }
+$("#detail").addEventListener("close", () => { if (!$("#detail").open) updateBlockPanels(); });
 function updateRefreshButtons() {
   $("#refresh-devices").disabled = busy || !connected || state.status.connection !== "online" || state.status.mode !== "normal";
   for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
@@ -613,27 +642,27 @@ function deviceSections(groups) {
   }
   return root;
 }
-function configurationViews(d, native, view) {
+function configurationViews(d, native, view, settingsView) {
   const screens = new Map();
   if (d.display_pages) {
     for (const p of native) if (p.model === d.model)
-      screens.set(p.key, new DevicePages(d.display_pages, p, reviewPage));
+      screens.set(p.key, new DevicePages(d.display_pages, p, settingsView));
     if (!screens.size) screens.set(null, new DevicePages(d.display_pages));
   }
   const pages = ["Device pages", [...screens.values()].map(screen => screen.root)];
   if (view) {
     const config = el("div", null, "thermostat-config");
     openThermostat = view;
-    config.append(view.instruments);
+    config.append(settingsView.root, view.instruments);
     if (native.length === 1) {
       view.route = native[0].key;
       view.routeSlots = new Map();
       config.append(blockSection(native[0], slots => {
         view.routeSlots = slots;
         placeRouteSettings(view);
-      }, screens.get(view.route)));
+      }, screens.get(view.route), settingsView));
     } else if (native.length) {
-      config.append(...native.map(peer => blockSection(peer, null, screens.get(peer.key))));
+      config.append(...native.map(peer => blockSection(peer, null, screens.get(peer.key), settingsView)));
     } else {
       config.append(el("p", "No tN4 route observed for this thermostat.", "meta"));
       if (d.model_blocks?.length) {
@@ -645,17 +674,13 @@ function configurationViews(d, native, view) {
     config.append(view.root);
     return [["Configuration", [config]], pages, ["Device info", [view.details]]];
   }
-  const blocks = native.map(peer => blockSection(peer, null, screens.get(peer.key)));
-  const editor = d.controls.length ? [settingEditor(d, d.controls).form] : [];
+  const blocks = native.map(peer => blockSection(peer, null, screens.get(peer.key), settingsView));
+  const editor = d.controls?.length ? [settingEditor(d, d.controls).form] : [];
   const gateway = el("section", null, "gateway-settings");
   const settings = d.settings || {};
-  gateway.setAttribute("aria-label", "Gateway settings");
-  gateway.append(
-    el("h3", "Gateway settings"),
-    Object.keys(settings).length
-      ? fieldDiagram(settings)
-      : el("p", "No gateway settings reported.", "meta"),
-  );
+  const secondary = editor.length || Object.keys(settings).length || d.setback_events != null ? "Gateway settings" : "Device info";
+  gateway.setAttribute("aria-label", secondary);
+  if (Object.keys(settings).length) gateway.append(fieldDiagram(settings));
   if (d.setback_events != null)
     gateway.append(fieldDiagram({ setback_events: d.setback_events }));
   const caps = supportedCapabilities(d.capabilities);
@@ -667,7 +692,11 @@ function configurationViews(d, native, view) {
     if (Object.keys(values || {}).length)
       gateway.append(el("h3", label), fieldDiagram(values, values === d.raw_settings));
   }
-  return [["Blocks", blocks], pages, ["Gateway settings", [...editor, gateway]]];
+  if (gateway.childElementCount || editor.length) {
+    gateway.prepend(el("h3", secondary));
+    editor.push(gateway);
+  }
+  return [["Configuration", [settingsView.root, ...blocks]], pages, [secondary, editor]];
 }
 async function deviceDetails(address) {
   try {
@@ -693,7 +722,7 @@ async function deviceDetails(address) {
     }
     intro.append(traceShortcut(d.key, "trpc"));
     const sections = deviceSections([
-      ...configurationViews(d, native, thermostat),
+      ...configurationViews(d, native, thermostat, settingsSection(() => inventorySettingsRoute(d))),
       ["Traffic", native.map((p) => trafficPanel(p))],
     ]);
     openDetail(
@@ -961,13 +990,20 @@ async function peerDetails(p) {
         $("#catalog").elements.command.value = "read-device";
         commandHelp(p);
       }));
-    const screens = record.display_pages && new DevicePages(record.display_pages, p, reviewPage);
+    const inventory = state.devices.find(d => d.key === p.key);
+    const settings = settingsSection(() => {
+      if (p.node == null) return inventorySettingsRoute(inventory);
+      const peer = state.peers.find(row => row.key === p.key && row.node > 0 &&
+        row.port === p.port && row.subnet === p.subnet && row.node === p.node && (!p.model || row.model === p.model));
+      return peer ? {peer} : {reason: "Physical route no longer observed on this connection."};
+    });
+    const screens = record.display_pages && new DevicePages(record.display_pages, p, settings);
     const full = p.node != null ? deviceSections([
-      ["Blocks", [blockSection(p, null, screens)]],
+      ["Configuration", [settings.root, blockSection(p, null, screens, settings)]],
       ["Device pages", screens ? [screens.root] : []],
       ["Reported messages", [fieldDiagram(record.values || {})]],
       ["Traffic", [trafficPanel(p)]],
-    ]) : fieldDiagram(record.values || {});
+    ]) : deviceSections([["Configuration", [settings.root]], ["Reported messages", [fieldDiagram(record.values || {})]]]);
     openDetail(p.model ? "tekmar " + p.model : "Network source " + p.key, [
       fieldDiagram({
         bus: p.port,
@@ -1170,6 +1206,7 @@ function connect() {
   };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    if (m.type === "snapshot") snapshotReady = true;
     viewfinder.pinRevision(m.pins_revision);
     viewfinder.ports(m.ports.length ? m.ports.map(p => p.port) : [0, 1, 2, 3, 4]);
     const events = (m.type === "snapshot" ? [] : state.events)
@@ -1192,6 +1229,7 @@ function connect() {
   };
   ws.onclose = () => {
     connected = false;
+    snapshotReady = false;
     updateBlockPanels();
     state.status.alert_inputs?.fill(null);
     render();
@@ -1287,20 +1325,12 @@ function canRun(report) {
   }
   return true;
 }
-function reviewPage(change, title, before, after, peer, valid, report) {
-  const preview = el("section", null, "setting-review");
-  preview.append(el("h3", title), el("strong", before + " → " + after),
-    el("small", "tekmar " + peer.model + " · Port " + peer.port + " · Subnet " + peer.subnet + " · Node " + peer.node));
-  review({name: "page-setting", apply: true, values: change}, {preview, valid, report});
-}
-function review(payload, {preview, valid, report, displayUnit} = {}) {
+function review(payload, {valid, report, displayUnit} = {}) {
   if (!canRun(report)) return;
   pending = {payload, valid, report};
   const settings = { ...payload.values };
   delete settings.owner;
-  if (preview) {
-    $("#review").replaceChildren(preview);
-  } else if (payload.name === "device-setting") {
+  if (payload.name === "device-setting") {
     const {address, setting, setback, value} = settings, isMode = setting === "mode";
     const temp = ["heat", "cool", "floor", "target"].includes(setting);
     const period = Object.keys(catalog.setbacks).find(k => catalog.setbacks[k] === setback)?.toLowerCase();
@@ -1332,16 +1362,21 @@ $("#execute").onclick = () => {
 $("#confirm").addEventListener("close", () => { if (!$("#confirm").open) pending = null; });
 async function runOperation(op, report = null) {
   if (!canRun(report)) return;
-  busy = true;
-  updateRefreshButtons();
   if (!report) showResult("Operation in progress…");
   try {
-    const res = await post("/api/operations", op);
+    const res = await operatorPost("/api/operations", op);
     if (report) report(res.result, null);
     else showResult(res.result);
   } catch (err) {
     if (report) report(null, err.message);
     else showResult(err.message);
+  }
+}
+async function operatorPost(url, data) {
+  busy = true;
+  updateRefreshButtons();
+  try {
+    return await post(url, data);
   } finally {
     busy = false;
     updateRefreshButtons();

@@ -53,12 +53,15 @@ class BlockSample:
     frame: Tn4Frame
     received_at: float
 
-    def supersedes(self, previous: BlockSample) -> bool:
+    def elapsed_ms_since(self, previous: BlockSample) -> int:
         # Unwrap the 32-bit gateway clock to the epoch nearest host elapsed time.
         period = 1 << 32
         expected_ms = round((self.received_at - previous.received_at) * 1000)
         delta = self.frame.timestamp_ms - previous.frame.timestamp_ms
-        delta += ((expected_ms - delta + period // 2) // period) * period
+        return delta + ((expected_ms - delta + period // 2) // period) * period
+
+    def supersedes(self, previous: BlockSample) -> bool:
+        delta = self.elapsed_ms_since(previous)
         return delta > 0 or (delta == 0 and self.frame.body != previous.frame.body)
 
 
@@ -88,6 +91,7 @@ class Tn4Peer(SeenPeer):
     blocks: dict[BlockKey, BlockSample] = field(default_factory=dict)
     cached_blocks: dict[BlockKey, Tn4Message] = field(default_factory=dict)
     unanswered: dict[BlockKey, bool] = field(default_factory=dict)
+    invalidated: dict[BlockKey, tuple[int, BlockSample]] = field(default_factory=dict)
 
     def block_message(self, key: BlockKey) -> Tn4Message | None:
         if cached := self.cached_blocks.get(key):

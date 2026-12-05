@@ -101,6 +101,12 @@ def main() -> None:
         type=Path,
         help="optionally require a separate diagnostics bearer key on /mcp",
     )
+    parser.add_argument(
+        "--operator-mcp-key-file",
+        type=Path,
+        default=os.environ.get("TEKMAR_OPERATOR_MCP_KEY_FILE"),
+        help="enable end-device configuration at /mcp/operator using its own private bearer key file (or TEKMAR_OPERATOR_MCP_KEY_FILE)",
+    )
     args = parser.parse_args()
     live = args.serial is not None or args.tcp is not None
     if args.frame_log_records is not None and (
@@ -115,6 +121,8 @@ def main() -> None:
         parser.error("--compat-host requires --compat-port")
     if args.mcp_key_file and not args.mcp:
         parser.error("--mcp-key-file requires MCP to be enabled")
+    if args.operator_mcp_key_file and (not args.mcp or not live or args.vendor):
+        parser.error("--operator-mcp-key-file requires MCP and a live custom gateway")
     if args.compat_port is not None and not 1 <= args.compat_port <= 65535:
         parser.error("--compat-port must be between 1 and 65535")
     if args.vendor and (args.errors or args.mode != "normal"):
@@ -164,6 +172,9 @@ def main() -> None:
             frame_log=frame_log,
             mcp_token=operator_key(args.mcp_key_file, "MCP")
             if args.mcp_key_file
+            else None,
+            operator_mcp_token=operator_key(args.operator_mcp_key_file, "operator MCP")
+            if args.operator_mcp_key_file
             else None,
         ),
         host=args.host,
