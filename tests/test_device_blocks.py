@@ -7,7 +7,10 @@ from tekmar_tn4 import (
     BlockCacheSnapshot,
     BridgeManagement,
     CachedBlock,
+    DeviceIdentityMismatchError,
+    FailureReason,
     NativeBlockBatch,
+    RejectReason,
     Tn4Address,
     Tn4BlockQuery,
     Tn4Frame,
@@ -22,6 +25,7 @@ from tekmar_tn4_dashboard.device_blocks import (
     report_index,
 )
 from tekmar_tn4_dashboard.feed import Feed, Row
+from tekmar_tn4_dashboard.setting_catalog import inspect_settings
 
 
 def frame(payload: str, tick: int = 1) -> Tn4Frame:
@@ -246,7 +250,80 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(old["no_reply"])
         self.assertEqual(old["payload_hex"], "03000101")
 
-    async def test_delivery_failure_stops_further_reads(self) -> None:
+    async def test_654_partial_refresh_keeps_settings_and_separates_tx_failures(
+        self,
+    ) -> None:
+        self.feed.reset_sources()
+        identity = frame("00003f 499d01 ca04 00")
+        peer = self.feed.tn4_peer(self.feed.observe(identity))
+        assert peer is not None
+        self.feed.observe(frame("350001 01"))
+        previous = frame("430007 003412")
+        self.feed.observe(previous)
+        attempts = []
+        timers_and_targets = {
+            0x71: "710003 9c04",
+            0x72: "720003 0000",
+            0x78: "780003 2e04",
+            0x74: "740003 1e00",
+            0x75: "750003 5a00",
+            0x79: "790003 7800",
+        }
+
+        async def read(
+            port: int, query: Tn4BlockQuery, **kwargs: object
+        ) -> NativeBlockBatch:
+            b = query.block_id
+            attempts.append((b, query.selector))
+            if b == 0x35:
+                return NativeBlockBatch(port, query, None, (), expired_unsent=True)
+            if b == 0x43:
+                # No need to wait for the optional counters or even the end of the scan.
+                self.assertLessEqual(
+                    timers_and_targets.keys(), {s.block for s in inspect_settings(peer)}
+                )
+                tx = TxResult(port, TxStatus.FAILED, FailureReason.ECHO_MISMATCH)
+                return NativeBlockBatch(port, query, tx, ())
+            payload = {0xD0: "d00001 02", 0x14: "140000", **timers_and_targets}.get(b)
+            reports = (
+                (identity,)
+                if b == 0
+                else (frame(payload, len(attempts)),)
+                if payload
+                else ()
+            )
+            tx = (
+                TxResult(port, TxStatus.ACK)
+                if reports
+                else TxResult(port, TxStatus.FAILED, FailureReason.NO_ACK)
+            )
+            return NativeBlockBatch(port, query, tx, reports)
+
+        self.reader.read_block_group.side_effect = read
+        result = await refresh_blocks(self.feed, self.reader, peer.key)
+        self.assertEqual(attempts[:3], [(0, None), (0x35, None), (0xD0, None)])
+        self.assertEqual({b for b, _ in attempts[3:9]}, set(timers_and_targets))
+        self.assertIn((0xD2, 0), attempts[attempts.index((0x43, 0)) + 1 :])
+        self.assertEqual(len(attempts), len(set(attempts)))
+        self.assertEqual(
+            (result["phase"], result["completed"], result["total"]),
+            ("partial", len(attempts), len(attempts)),
+        )
+        self.assertEqual(
+            result["failed"],
+            {
+                "0x35": "TX expired before transmission",
+                "0x43 / 0": "TX failed: echo mismatch",
+            },
+        )
+        self.assertEqual(result["empty"], 1)
+        self.assertIn("0x73", result["missing"])
+        self.assertTrue(result["failed"].keys().isdisjoint(result["missing"]))
+        self.assertNotIn((0x35, None), peer.unanswered)
+        self.assertNotIn((0x43, 0), peer.unanswered)
+        self.assertIs(peer.blocks[0x43, 0].frame, previous)
+
+    async def test_delivery_failure_before_identity_stops_further_reads(self) -> None:
         reading = frame("a8000101")
         self.feed.observe(reading)
         self.reader.read_block_group.return_value = NativeBlockBatch(
@@ -255,7 +332,55 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "did not complete"):
             await refresh_blocks(self.feed, self.reader, self.key)
         self.reader.read_block_group.assert_awaited_once()
-        self.assertEqual(self.feed.snapshot()["block_refresh"]["phase"], "stopped")
+        progress = self.feed.snapshot()["block_refresh"]
+        self.assertEqual((progress["phase"], progress["completed"]), ("stopped", 1))
+        self.assertEqual(
+            progress["failed"], {"0x00": "No TX completion before deadline"}
+        )
+        self.assertFalse(progress["missing"])
+
+    async def test_fatal_refresh_evidence_is_not_an_optional_tx_failure(self) -> None:
+        self.feed.observe(frame("03000101"))
+        self.feed.observe(frame("a8000101"))
+        target = self.identity.message.source
+        tx = TxResult(1, TxStatus.ACK)
+        first = NativeBlockBatch(1, Tn4BlockQuery(target, 0), tx, (self.identity,))
+        query = Tn4BlockQuery(target, 3)
+        rejected = TxResult(1, TxStatus.REJECTED, RejectReason.PIN_UNAVAILABLE)
+        for outcome, error, reason in (
+            (
+                NativeBlockBatch(1, query, rejected, (), capture_lost=True),
+                RuntimeError,
+                "lost capture",
+            ),
+            (
+                NativeBlockBatch(1, query, rejected, (frame("03000101"),)),
+                RuntimeError,
+                "without a completed",
+            ),
+            (
+                NativeBlockBatch(1, query, tx, (self.identity,)),
+                RuntimeError,
+                "does not match",
+            ),
+            (ConnectionError("Gateway disconnected"), ConnectionError, "disconnected"),
+        ):
+            with self.subTest(reason=reason):
+                self.reader.reset_mock()
+                self.reader.read_block_group.side_effect = [first, outcome]
+                with self.assertRaisesRegex(error, reason):
+                    await refresh_blocks(self.feed, self.reader, self.key)
+                self.assertEqual(self.reader.read_block_group.await_count, 2)
+                progress = self.feed.snapshot()["block_refresh"]
+                self.assertEqual(progress["phase"], "stopped")
+                self.assertEqual(progress["failed"], {})
+
+        other = frame("00003f 499d01 ca04 00")
+        self.reader.read_block_group.side_effect = [
+            NativeBlockBatch(1, first.query, tx, (other,))
+        ]
+        with self.assertRaises(DeviceIdentityMismatchError):
+            await refresh_blocks(self.feed, self.reader, self.key)
 
     async def test_replaced_path_does_not_receive_previous_devices_reports(
         self,

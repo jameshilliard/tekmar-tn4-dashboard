@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
+from enum import IntEnum
 from functools import lru_cache
 
 from tekmar_tn4 import (
     DeviceIdentity,
     DeviceValue,
     FloorLimit,
+    NativeBlockBatch,
     NativeReader,
     OperatingPolicyBlock,
     RoomLimit,
@@ -29,6 +31,7 @@ from tekmar_tn4.protocol.tn4.payloads.layouts import (
     LOCAL_SCHEDULE_OVERRIDE,
     ONBOARD_HUMIDITY_SETUP,
     RELAY_STATUS,
+    SNOW_SLAB_TARGETS,
     LinkCounterBlock,
 )
 from tekmar_tn4.protocol.tn4.payloads.products import (
@@ -43,6 +46,15 @@ from .peers import Tn4Peer, block_label
 from .tn4_layout import tn4_spans
 from .trace_view import tn4_quality
 from .wire_layout import byte_diagram
+
+_654_PRIORITY_BLOCKS = frozenset(
+    (
+        *SNOW_SLAB_TARGETS,
+        SnowmeltBlock.MELT_RUN_TIME,
+        SnowmeltBlock.ADDITIONAL_MELT_TIME,
+        SnowmeltBlock.STORM_TIME,
+    )
+)
 
 BLOCK_TITLES = {
     0: "Identification",
@@ -157,7 +169,8 @@ def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[Bl
         slots = message.block_slots if message else None
         if slots is not None and slots.header.identifiable:
             keys.add(k)
-    product = identity.product if identity else None
+    identified = identity.product if identity else None
+    product = identified
     if identity and not product:
         # A newer J may be absent from the native catalog. Use read hints only
         # when an unambiguous product number agrees with the tHA inventory.
@@ -182,10 +195,41 @@ def _plan(feed: Feed, peer: Tn4Peer, identity: DeviceIdentity | None) -> list[Bl
             keys.update(
                 (b, s) for s in block_selectors(b, product, peer.path.subnet, available)
             )
-    return sorted(
-        ordered(keys),
-        key=lambda k: 0 if k[0] == 0 else 1 if k[0] in AVAILABILITY_FIELDS else 2,
-    )
+
+    def priority(key: BlockKey) -> int:
+        b = key[0]
+        if b == 0:
+            return 0
+        if b in AVAILABILITY_FIELDS or (
+            identified
+            and identified.family == "snowmelt_control"
+            and b == SnowmeltBlock.APPLICATION_MODE
+        ):
+            return 1
+        if identified and identified.model == "654" and b in _654_PRIORITY_BLOCKS:
+            return 2
+        return 3
+
+    return sorted(ordered(keys), key=priority)
+
+
+def _tx_failure(batch: NativeBlockBatch) -> str | None:
+    tx = batch.tx_result
+    if tx is None:
+        return (
+            "TX expired before transmission"
+            if batch.expired_unsent
+            else "No TX completion before deadline"
+        )
+    if tx.completed_frame:
+        return None
+    if isinstance(tx.reason, IntEnum):
+        reason = tx.reason.name.replace("_", " ").lower()
+    elif tx.reason is not None:
+        reason = f"unknown reason {tx.reason:#x}"
+    else:
+        reason = "no reason reported"
+    return f"TX {tx.status.name.lower()}: {reason}"
 
 
 async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
@@ -202,6 +246,7 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
         "total": len(plan),
         "empty": 0,
         "missing": [],
+        "failed": {},
     }
     feed.block_refresh = progress
     done: set[BlockKey] = set()
@@ -212,23 +257,50 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
             feed.wake()
             if feed.peers.get(key) is not peer:
                 raise RuntimeError("Device path changed during refresh")
+            if feed.status["connection"] == "offline":
+                raise ConnectionError("Gateway disconnected during refresh")
+            query = Tn4BlockQuery(path.address, b, s)
             batch = await reader.read_block_group(
                 path.port,
-                Tn4BlockQuery(path.address, b, s),
+                query,
                 source=Tn4Address(0, 0),
                 timeout=DEFAULT_BLOCK_TIMEOUT,
             )
             if feed.peers.get(key) is not peer:
                 raise RuntimeError("Device path changed during refresh")
+            if feed.status["connection"] == "offline":
+                raise ConnectionError("Gateway disconnected during refresh")
             if batch.capture_lost:
                 raise RuntimeError("Gateway lost capture during the block read")
-            if not batch.tx_result or not batch.tx_result.completed_frame:
-                raise RuntimeError("Gateway did not complete the block request")
-            if batch.reports:
+            if (
+                batch.port != path.port
+                or batch.query != query
+                or (batch.tx_result is not None and batch.tx_result.port != path.port)
+            ):
+                raise RuntimeError(
+                    "Gateway returned a result for a different block request"
+                )
+            failure = _tx_failure(batch)
+            if failure:
+                if batch.reports:
+                    raise RuntimeError(
+                        "Gateway returned a report without a completed block request"
+                    )
+                progress["failed"][block_label((b, s))] = failure
+            elif batch.reports:
                 frame = batch.require_report()
                 slots = frame.message.block_slots
                 if slots is None:
                     raise RuntimeError("Gateway returned an incomplete block report")
+                if (
+                    len(batch.reports) != 1
+                    or frame.port != path.port
+                    or not frame.usable_for_state
+                    or not query.matches(frame.message)
+                ):
+                    raise RuntimeError(
+                        "Gateway returned a report that does not match the block request"
+                    )
                 if b == 0:
                     identity = frame.message.identity_block
                     check_identity(expected, identity)
@@ -245,11 +317,15 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
             done.add((b, s))
             progress["completed"] = len(done)
             if b == 0 and not batch.reports:
+                if failure:
+                    raise RuntimeError(
+                        f"Gateway did not complete the identity block request: {failure}"
+                    )
                 raise RuntimeError("Device did not answer its identity read")
             if b == 0 or b in AVAILABILITY_FIELDS:
                 plan = [k for k in _plan(feed, peer, expected) if k not in done]
                 progress["total"] = len(done) + len(plan)
-        progress["phase"] = "complete"
+        progress["phase"] = "partial" if progress["failed"] else "complete"
         return progress
     except (Exception, asyncio.CancelledError) as err:
         progress.update(phase="stopped", error=str(err) or type(err).__name__)

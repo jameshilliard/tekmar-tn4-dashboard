@@ -52,6 +52,7 @@ async def read(
     identity: Tn4Frame,
     calls: list[tuple[int, int | None]],
     release: threading.Event,
+    incomplete: bool,
     port: int,
     query: Tn4BlockQuery,
     **kwargs: object,
@@ -59,6 +60,8 @@ async def read(
     calls.append((query.block_id, query.selector))
     if query.block_id:
         await asyncio.to_thread(release.wait, 12)
+    if incomplete and query.block_id == 82:
+        return NativeBlockBatch(port, query, None, (), expired_unsent=True)
     answers = ()
     if query.block_id == 0:
         answers = (identity,)
@@ -277,7 +280,7 @@ def main() -> None:
                 serve(Path(temp) / f"{width}.sqlite3", gateway) as url,
             ):
                 manager.return_value.read_block_group.side_effect = partial(
-                    read, feed, address, reports[0], calls, release
+                    read, feed, address, reports[0], calls, release, width == 1024
                 )
                 before = reports[1]
                 after = Tn4Frame(
@@ -607,7 +610,13 @@ def main() -> None:
                         page.screenshot(path=args.screenshots / f"device-{width}.png")
                     assert modal.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     release.set()
-                    expect(modal.locator(".block-status")).to_contain_text("Finished")
+                    status = modal.locator(".block-status")
+                    expect(status).to_contain_text(
+                        "Partially refreshed" if width == 1024 else "Finished"
+                    )
+                    if width == 1024:
+                        expect(status).to_contain_text("Request incomplete:")
+                        expect(status).to_contain_text("19 / 19 requests processed")
                     expect(entry).to_contain_text("No reply")
                     expect(mode.locator(".block-payload")).to_have_text("No reply")
                     expect(cooling).to_have_attribute("data-state", "reported")

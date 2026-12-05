@@ -165,8 +165,10 @@ def operator_server(service: SettingsService) -> MCPServer:
         Sends read requests in Normal mode; never sends a setting update. Use if
         settings are missing or a write had an uncertain outcome, not on a timer.
         This can take several minutes and occupies the operator connection. A
-        missing reply is not proof the feature is unsupported. Then call
-        device_settings again for currently available values and new baselines.
+        missing reply is not proof the feature is unsupported. `completed` counts
+        processed requests; `failed` lists incomplete transmissions separately from
+        `missing` replies. A partial refresh can still yield usable settings. Call
+        device_settings again for the available values and new baselines.
         """
         try:
             return await service.refresh(peer, owner)

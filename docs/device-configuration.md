@@ -18,8 +18,10 @@ physical route is not evidence that this route accepts the same change.
 | Plant controllers and other devices | Only settings with a verified writer on the identified model. Boiler temperatures, relay states, counters and faults are not adjustable setpoints. |
 
 The block and instrument views remain available when there are no editors.
-Use the block refresh to request missing reports. Refreshing cannot make a
-hardware switch, an unverified field or an unsupported setting writable.
+Use **Refresh blocks** to request missing reports. A partial refresh keeps
+the answers received and identifies requests the gateway could not finish;
+**No reply** is reserved for completed requests that drew no response.
+Refreshing cannot make a hardware switch or an unverified field writable.
 
 ## Display units
 

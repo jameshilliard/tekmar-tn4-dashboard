@@ -154,9 +154,11 @@ export class DeviceBlocks {
       this.bar.max = job.total;
       this.bar.value = job.completed;
       const where = job.phase === "reading" ? "Reading " + label(job) :
-        job.phase === "complete" ? "Finished" : "Stopped";
-      this.status.textContent = [where, job.completed + " / " + job.total + " reads",
+        job.phase === "complete" ? "Finished" : job.phase === "partial" ? "Partially refreshed" : "Stopped";
+      const failed = Object.entries(job.failed || {}).map(([block, reason]) => `${block} (${reason})`);
+      this.status.textContent = [where, job.completed + " / " + job.total + " requests processed",
         job.empty ? job.empty + " empty" : "", job.missing.length ? "No reply: " + job.missing.join(", ") : "",
+        failed.length ? "Request incomplete: " + failed.join(", ") : "",
         job.error || ""].filter(Boolean).join(" · ");
     }
   }

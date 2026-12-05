@@ -172,9 +172,11 @@ class SettingsService:
         return {
             "peer": peer.key,
             "phase": result["phase"],
+            "total": result["total"],
             "completed": result["completed"],
             "empty": result["empty"],
             "missing": len(result["missing"]),
+            "failed": result["failed"],
         }
 
     def _resolve(self, change: ChangeRequest) -> tuple[Tn4Peer, Setting]:

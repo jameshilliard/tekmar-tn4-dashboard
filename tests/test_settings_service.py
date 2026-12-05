@@ -202,10 +202,12 @@ class SettingsInterfaceTests(unittest.TestCase):
         listing = call("device_settings", {"peer": ROUTE})["structuredContent"]
         with patch.object(self.gateway, "action", new_callable=AsyncMock) as read:
             read.return_value = {
-                "phase": "complete",
-                "completed": 2,
-                "empty": 0,
-                "missing": [],
+                "phase": "partial",
+                "total": 4,
+                "completed": 4,
+                "empty": 1,
+                "missing": ["0x0005"],
+                "failed": {"0x0007": "Arbitration lost"},
             }
             scoped = {"peer": ROUTE, "owner": listing["owner"]}
             self.assertTrue(
@@ -213,12 +215,11 @@ class SettingsInterfaceTests(unittest.TestCase):
                     "isError"
                 ]
             )
-            self.assertEqual(
-                call("refresh_device_settings", scoped)["structuredContent"][
-                    "completed"
-                ],
-                2,
-            )
+            refreshed = call("refresh_device_settings", scoped)["structuredContent"]
+            self.assertEqual(refreshed["phase"], "partial")
+            self.assertEqual(refreshed["completed"], refreshed["total"])
+            self.assertEqual(refreshed["missing"], 1)
+            self.assertEqual(refreshed["failed"], {"0x0007": "Arbitration lost"})
             read.assert_awaited_once_with("refresh-blocks", {"peer": ROUTE}, False)
         self.assertEqual(
             listing["settings"],
