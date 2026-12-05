@@ -166,7 +166,7 @@ async def compare_sweep(source: AsyncIterable[Row]) -> Row:
         ms = row.get("gateway_ms")
         if (
             not isinstance(ms, int)
-            or row.get("quality") == "invalid"
+            or row.get("quality") in ("error", "invalid")
             or row.get("early_start")
             or direction == "rx_invalid"
             or row.get("wire_format") != "tpck"
@@ -216,8 +216,7 @@ async def compare_sweep(source: AsyncIterable[Row]) -> Row:
             or isinstance(m.observation, TruncatedPayload)
         ):
             continue
-        if port in quiet and (ms - quiet[port]) & TICK_MASK <= WINDOW_MS:
-            continue
+        uncertain = port in quiet and (ms - quiet[port]) & TICK_MASK <= WINDOW_MS
         family = REPLIES[mid]
         tally = counts[family.name]
         for name, value, snow_key in readings(m):
@@ -225,6 +224,10 @@ async def compare_sweep(source: AsyncIterable[Row]) -> Row:
             matches = [w for w in windows[port] if w.matches(m, snow_key)]
             last = baseline.get(key)
             baseline[key] = (rid, value)
+            if uncertain:
+                # Attribution may be ambiguous, but the peer did report this
+                # value. It is a valid baseline for a later, independent read.
+                continue
             if not matches:
                 if snow_key is not None and any(
                     w.matches(m, None) for w in windows[port]

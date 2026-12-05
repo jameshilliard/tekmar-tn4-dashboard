@@ -70,6 +70,19 @@ class StatusSweepTest(IsolatedAsyncioTestCase):
         self.assertEqual(sample["examples"][0]["field"], "io.1.2.3.1.value")
         self.assertEqual(sample["examples"][0]["after"], 0)
 
+    async def test_valid_peer_after_gap_establishes_a_new_baseline(self) -> None:
+        sample = await compare_sweep(
+            events(
+                WARM,
+                {**COLD, "direction": "rx_invalid"},
+                COLD,
+                {**READ, "gateway_ms": 9000},
+                {**WARM, "gateway_ms": 10000},
+            )
+        )
+        self.assertEqual(sample["services"]["OUTDOOR"]["read_window_changes"], 1)
+        self.assertEqual(sample["examples"][0]["previous_id"], 3)
+
     async def test_clock_progress_is_not_an_equipment_change(self) -> None:
         read = frame("31700000", direction="tx", origin="sweep", outcome="ack")
         sample = await compare_sweep(
