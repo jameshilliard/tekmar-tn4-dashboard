@@ -32,7 +32,7 @@ async def compare(
         if (
             row.get("layer") != "tn4"
             or row.get("direction") != "tx"
-            or row.get("origin") != "probe"
+            or row.get("origin") not in ("probe", "sweep")
             or row.get("outcome") not in ("ack", "no_ack")
         ):
             raise ValueError("expected a completed Normal status read transmission")
@@ -137,9 +137,13 @@ async def compare(
     raise ValueError("inconclusive: no complete second reply in the retained interval")
 
 
-async def records(path: Path, first: int, through: int) -> AsyncGenerator[Row, None]:
+async def records(
+    path: Path, first: int, through: int, *, archive_id: str | None = None
+) -> AsyncGenerator[Row, None]:
     after = first - 1
     async with FrameLog(path, read_only=True) as log:
+        if archive_id is not None and log.archive_id != archive_id:
+            raise ValueError("the frame archive changed")
         while after < through:
             page = await log.page(FrameRange(after_id=after, through_id=through), 512)
             if page["retention_truncated"] or page["archive_id"] != log.archive_id:

@@ -316,6 +316,20 @@ distinguishes an unprompted change from a difference first found on readback
 and from a key that did not change. A difference can also be a change during
 the read; an unchanged endpoint cannot rule out a missed transient.
 
+To check every recorded status service in a bounded interval, use:
+
+```sh
+uv run python -m tools.audit_status_sweep frames.sqlite3 --first FIRST_ID --last LAST_ID
+```
+
+Omit the bounds to use the currently retained interval. The audit matches
+completed Normal reads on the same physical line to peer reports, including
+both I/O change and discovery values. It counts comparable **fields**, not
+devices, and separates clock progression from equipment changes. Examples
+include the prior observation, request and reply archive IDs. Sessions,
+capture gaps and invalid frames break comparisons. No compatible reply or
+no changing field means the test is inconclusive for that service.
+
 ### Viewfinder
 
 Open **Viewfinder → History** to browse newest-first by layer, captured decode
