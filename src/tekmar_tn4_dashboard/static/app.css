@@ -524,6 +524,32 @@ footer b {
   margin: 0;
   border-top: 1px solid var(--line);
 }
+.status-usage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  max-width: 40rem;
+  font-variant-numeric: tabular-nums;
+}
+.status-usage meter {
+  width: 100%;
+  min-width: 0;
+}
+.status-usage > b {
+  text-align: right;
+}
+.status-families {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: .82rem;
+  color: var(--muted);
+}
+.status-families b {
+  color: var(--green);
+}
 dt,
 dd {
   padding: 8px 12px;

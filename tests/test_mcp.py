@@ -13,6 +13,7 @@ from tekmar_tn4 import (
     GatewayEndpoint,
     GatewayTraceGap,
     Packet,
+    StatusCache,
     StatusSnapshot,
     Tn4Path,
 )
@@ -249,6 +250,34 @@ class McpHttpTests(unittest.TestCase):
         self.assertNotIn("0:01:02", feed.peers)
         feed.status_update(StatusSnapshot(3, 81, ()))
         self.assertEqual(self.tool(client, "operating_status")["rows"], [])
+
+    def test_operating_cache_pressure_and_retained_channel_fields(self) -> None:
+        client, gateway = self.server()
+        feed = gateway.feed
+        stats = {
+            "used": 1,
+            "capacity": 100,
+            "payload_used": 15,
+            "payload_capacity": 620,
+            "families": {"io": 1},
+            "evictions": 3,
+            "missed_reports": 5,
+        }
+        feed.status["status_cache"] = stats
+        row = StatusCache.decode_delta(
+            bytes.fromhex(
+                "01 01 0200000000000000 41000000 02 00 01 02 f301"
+                " 010203010100 06 773100000000"
+            )
+        )
+        assert isinstance(row, CachedStatus)
+        feed.status_update(row)
+        status = self.tool(client, "network_status")["gateway"]
+        self.assertEqual(status["status_cache"], stats)
+        (sample,) = self.tool(client, "operating_status")["rows"]
+        self.assertEqual(sample["message_id"], 0x1F3)
+        self.assertEqual(sample["fields"]["label_text"], "w1")
+        self.assertEqual(sample["fields"]["channel_count"], 6)
 
     def test_search_cursors_and_data_expansion(self) -> None:
         client, gateway = self.server()

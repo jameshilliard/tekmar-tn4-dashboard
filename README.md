@@ -110,6 +110,12 @@ If a gateway restarts without disconnecting its serial adapter, the dashboard
 reconnects and restores its selected trace and error subscriptions. These
 checks read the gateway itself; an idle field bus does not trigger a reconnect.
 
+**Diagnostics > Operating cache** shows occupied slots by report family
+and pooled byte usage. A full pool can limit retention even with slots
+free. Evictions count older rows displaced by cache pressure; misses count
+incoming samples that did not fit. Neither is a frame log drop. MCP
+`network_status` exposes both counters under `gateway.status_cache`.
+
 Mixed and Trace use separate tN4, tRPC and Gateway tabs with independent
 scroll positions. RX and TX are relative to the gateway on the selected link.
 Extended Raw labels the gateway's own on-bus echo as TX. It is not a
@@ -217,6 +223,7 @@ settings, or update firmware.
 | `trace_frame` | Retrieve one record's decoded fields, endpoints and hex. Request the wire diagram separately for recent frames. |
 | `list_devices` / `device_state` | Inspect observed sources, cached readings, identities and reported configuration. |
 | `device_presence` | List last confirmed peer RX, known model, confirmed receive buses and earlier recorded addresses without polling devices. The same directory is under Diagnostics. |
+| `operating_status` | Page through cached operating samples by MCU slot, optionally filtering by device key. I/O values may include the retained discovery label. |
 | `gateway_errors` | Read cached 64-bit firmware error totals, distinct from observed event counts. |
 | `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
 | `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |

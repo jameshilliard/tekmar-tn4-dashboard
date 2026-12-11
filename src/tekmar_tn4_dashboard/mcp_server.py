@@ -128,6 +128,10 @@ def diagnostics_server(
         archive_only has no live gateway. Check recorder drops/errors and retained
         time bounds before interpreting missing traffic; use bus_timeline for gaps.
         gateway.block_cache, when present, samples both slot and payload-byte usage.
+        gateway.status_cache covers operating samples. Compare used/capacity
+        (slots) and payload_used/payload_capacity (bytes) separately. families
+        counts occupied slots. evictions counts rows displaced by pressure;
+        missed_reports counts rejected samples. Both accumulate since boot.
         alias_groups counts endpoints with confirmed alternate paths, not devices.
         Compare recent read-discovered slot differences by block, route and
         gateway_ms with traces; differences are not proof of silent setting edits.
@@ -187,6 +191,9 @@ def diagnostics_server(
         after a resync. observed_seconds is gateway uptime when last verified in
         this snapshot/delta, not Unix time. Unchanged repeats refresh MCU RAM
         without a delta. capture_gap marks a sample not reconfirmed after loss.
+        I/O fields may include a label and count from the last matching discovery,
+        not the latest frame. Use trace_search for exact traffic. Check
+        network_status.gateway.status_cache for pressure and family counts.
         An empty result is unknown, not off/healthy. This sends no requests to
         the gateway or field devices and never enables tracing or reporting.
         """

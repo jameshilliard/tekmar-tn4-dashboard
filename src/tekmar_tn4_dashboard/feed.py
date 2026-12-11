@@ -207,7 +207,7 @@ class Feed:
                         "message_id": row.message.message_id,
                         "observed_seconds": row.observed_seconds,
                         "capture_gap": row.capture_gap,
-                        "fields": dict(row.message.decoded),
+                        "fields": row.decoded,
                     }
                 )
         return result

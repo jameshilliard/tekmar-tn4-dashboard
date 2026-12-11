@@ -1086,6 +1086,34 @@ function renderClients(c) {
   );
 }
 
+function statusUsage(cache) {
+  const usage = el("div", null, "status-usage");
+  const families = [
+    ["snowmelt", "Snowmelt"], ["io", "I/O"], ["air", "Air"],
+    ["demand", "Demand"], ["plant", "Plant"], ["line", "Line"], ["other", "Other"],
+  ];
+  for (const [name, used, capacity] of [
+    ["Slots", cache.used, cache.capacity],
+    ["Bytes", cache.payload_used, cache.payload_capacity],
+  ]) {
+    const meter = el("meter");
+    meter.setAttribute("aria-label", "Operating cache " + name.toLowerCase());
+    meter.max = capacity;
+    meter.value = used;
+    usage.append(el("span", name), meter, el("b", number(used) + " / " + number(capacity)));
+  }
+  const counts = el("div", null, "status-families");
+  for (const [key, label] of families) {
+    const count = cache.families[key];
+    if (!count) continue;
+    const item = el("span", label + " ");
+    item.append(el("b", number(count)));
+    counts.append(item);
+  }
+  if (counts.childElementCount) usage.append(counts);
+  return usage;
+}
+
 function renderDiagnostics() {
   const st = state.status,
     facts = $("#facts");
@@ -1154,8 +1182,9 @@ function renderDiagnostics() {
         " reports not cached"],
     ] : []),
     ...(st.status_cache ? [
-      ["Operating samples", number(st.status_cache.used) + " / " + number(st.status_cache.capacity) +
-        " slots · " + number(st.status_cache.missed_reports) + " not retained"],
+      ["Operating cache", statusUsage(st.status_cache)],
+      ["Status retention", number(st.status_cache.evictions) + " evicted · " +
+        number(st.status_cache.missed_reports) + " not retained"],
       ["Background status reads", number(st.status_cache.completed_probes)],
     ] : []),
     ...(st.presence ? [
@@ -1166,7 +1195,9 @@ function renderDiagnostics() {
     ] : []),
     ["Capabilities", (st.features || []).map(tidy).join(", ")],
   ]) {
-    facts.append(el("dt", k), el("dd", v ?? "—"));
+    const value = el("dd");
+    value.append(v ?? "—");
+    facts.append(el("dt", k), value);
   }
   const counters = [...state.counters].sort(
     (a, b) =>
