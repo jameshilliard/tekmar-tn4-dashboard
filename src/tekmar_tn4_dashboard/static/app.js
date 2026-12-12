@@ -1092,16 +1092,11 @@ function statusUsage(cache) {
     ["snowmelt", "Snowmelt"], ["io", "I/O"], ["air", "Air"],
     ["demand", "Demand"], ["plant", "Plant"], ["line", "Line"], ["other", "Other"],
   ];
-  for (const [name, used, capacity] of [
-    ["Slots", cache.used, cache.capacity],
-    ["Bytes", cache.payload_used, cache.payload_capacity],
-  ]) {
-    const meter = el("meter");
-    meter.setAttribute("aria-label", "Operating cache " + name.toLowerCase());
-    meter.max = capacity;
-    meter.value = used;
-    usage.append(el("span", name), meter, el("b", number(used) + " / " + number(capacity)));
-  }
+  const meter = el("meter");
+  meter.setAttribute("aria-label", "Operating cache slots");
+  meter.max = cache.capacity;
+  meter.value = cache.used;
+  usage.append(el("span", "Slots"), meter, el("b", number(cache.used) + " / " + number(cache.capacity)));
   const counts = el("div", null, "status-families");
   for (const [key, label] of families) {
     const count = cache.families[key];
@@ -1116,7 +1111,8 @@ function statusUsage(cache) {
 
 function renderDiagnostics() {
   const st = state.status,
-    facts = $("#facts");
+    facts = $("#facts"),
+    arena = st.status_cache || st.block_cache;
   $("#device-presence").hidden = !st.presence;
   if (st.presence) {
     const rows = st.presence_devices || [];
@@ -1171,11 +1167,13 @@ function renderDiagnostics() {
         number(st.frame_log.dropped_this_run) + " dropped")
       : "Off"],
     ["Error reporting", st.errors ? "Enabled" : "Off"],
+    ...(arena ? [
+      ["Shared device SRAM free", number(arena.payload_capacity - arena.payload_used) + " bytes"],
+    ] : []),
     ...(st.block_cache ? [
       ["Device block cache", number(st.block_cache.used) + " / " +
         number(st.block_cache.capacity) + " slots"],
-      ["Block payload storage", number(st.block_cache.payload_used) + " / " +
-        number(st.block_cache.payload_capacity) + " bytes"],
+      ["Block payload storage", number(st.block_cache.payload_used) + " bytes"],
       ["Endpoints with confirmed alternate paths", number(st.block_cache.alias_groups)],
       ["Cache observations", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
@@ -1183,13 +1181,14 @@ function renderDiagnostics() {
     ] : []),
     ...(st.status_cache ? [
       ["Operating cache", statusUsage(st.status_cache)],
+      ["Operating sample storage", number(st.status_cache.payload_used) + " bytes"],
       ["Status retention", number(st.status_cache.evictions) + " evicted · " +
         number(st.status_cache.missed_reports) + " not retained"],
       ["Background status reads", number(st.status_cache.completed_probes)],
     ] : []),
     ...(st.presence ? [
-      ["Cache reclaimed", number(st.presence.evicted_rows) + " rows in " +
-        number(st.presence.cache_evictions) + " reclamations"],
+      ["Cache evictions", number(st.presence.evicted_rows) + " blocks · " +
+        number(st.presence.cache_evictions) + " devices"],
       ["Presence directory", number(st.presence.used) + " / " + number(st.presence.capacity) +
         " sources · " + number(st.presence.untracked_rx) + " RX not tracked"],
     ] : []),

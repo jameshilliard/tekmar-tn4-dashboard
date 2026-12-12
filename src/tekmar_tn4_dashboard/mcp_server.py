@@ -129,9 +129,13 @@ def diagnostics_server(
         time bounds before interpreting missing traffic; use bus_timeline for gaps.
         gateway.block_cache, when present, samples both slot and payload-byte usage.
         gateway.status_cache covers operating samples. Compare used/capacity
-        (slots) and payload_used/payload_capacity (bytes) separately. families
+        (slots) and payload_used/payload_capacity (bytes) separately. Subtract
+        payload_used from payload_capacity for shared free bytes at sample time;
+        never add capacities. Inventory and counters also use this arena. families
         counts occupied slots. evictions counts rows displaced by pressure;
         missed_reports counts rejected samples. Both accumulate since boot.
+        presence.evicted_rows counts reclaimed blocks, cache_evictions whole
+        devices. Capacity eviction alone does not establish a disconnect.
         alias_groups counts endpoints with confirmed alternate paths, not devices.
         Compare recent read-discovered slot differences by block, route and
         gateway_ms with traces; differences are not proof of silent setting edits.
