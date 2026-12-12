@@ -14,6 +14,8 @@ from tekmar_tn4 import (
     CaptureGap,
     DeviceIdentity,
     GatewayTraceGap,
+    PresenceEvent,
+    PresenceSnapshot,
     StatusSnapshot,
     Tn4Frame,
     Tn4Message,
@@ -35,6 +37,7 @@ from .frame_log import FrameLog
 from .history import History
 from .peers import BlockSample, Peer, Tn4Peer, TrpcPeer
 from .presence import PresenceView
+from .presentation import data
 
 Row = dict[str, Any]
 HISTORY = 1200
@@ -211,6 +214,21 @@ class Feed:
                     }
                 )
         return result
+
+    def presence_update(self, event: PresenceSnapshot | PresenceEvent) -> None:
+        """Retire only physical routes missing from a consistent MCU directory."""
+        self.presence.apply(event, time.time())
+        if isinstance(event, PresenceSnapshot):
+            self.status["presence"] = data(event.stats)
+            if event.retired_paths:
+                for path in event.retired_paths:
+                    self.tn4_state.forget(path)
+                self.operating = {
+                    slot: row
+                    for slot, row in self.operating.items()
+                    if row.path not in event.retired_paths
+                }
+        self.wake()
 
     def status_update(self, event: StatusSnapshot | CachedStatus) -> None:
         """Keep RAM observations separate from live frames and presence evidence."""

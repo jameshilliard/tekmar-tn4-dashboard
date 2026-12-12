@@ -473,7 +473,7 @@ class AnnotationTests(unittest.TestCase):
 
     def test_raw_loss_marker_is_not_a_result_or_a_second_capture(self) -> None:
         gateway = Gateway(ENDPOINT)
-        packet = Packet(1, bytes.fromhex("05 12 0300000000000000"))
+        packet = Packet(1, bytes.fromhex("05 12 03000000"))
         gateway._wire(packet, False, literal_header=True)
         row = gateway.feed.events[-1]
         self.assertEqual(row["direction"], "gap")

@@ -180,11 +180,12 @@ missing reply leaves the last sample visible and marked as such.
 When serving the UI under a DNS alias, set `--operator-host NAME` (or
 `TEKMAR_OPERATOR_HOST`) to that exact hostname to allow same-origin actions.
 
-Opening **Traffic** or **Diagnostics** reads the gateway's own 64-bit traffic
-counters and refreshes them while visible. The counters keep counting with no
-connected browser or host. Port totals
-include invalid RX and non-addressed TX; device totals include valid RX and
-explicitly unicast block TX, split by link outcome. Counts restart at boot.
+Opening **Traffic** or **Diagnostics** reads the gateway's traffic counters
+and refreshes them while visible. Each counter runs without a host and stops
+at 4,294,967,295 (shown with a trailing +). Bus totals include invalid RX and
+unattributed TX and run from gateway boot. Physical routes count valid RX and
+single-destination TX by link outcome while tracked. Retiring a peer clears
+its routes and device state, not the bus totals or recorded frames.
 
 The tN4 trace gives the payload the most space. The bus byte is shown once
 beside RX/TX. Under the end device, four header octets summarize priority,
@@ -224,7 +225,7 @@ settings, or update firmware.
 | `list_devices` / `device_state` | Inspect observed sources, cached readings, identities and reported configuration. |
 | `device_presence` | List last confirmed peer RX, known model, confirmed receive buses and earlier recorded addresses without polling devices. The same directory is under Diagnostics. |
 | `operating_status` | Page through cached operating samples by MCU slot, optionally filtering by device key. I/O values may include the retained discovery label. |
-| `gateway_errors` | Read cached 64-bit firmware error totals, distinct from observed event counts. |
+| `gateway_errors` | Read cached 32-bit firmware error totals, distinct from observed event counts. |
 | `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
 | `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |
 | `archive_coverage` | Replay a fixed range with the installed parser. Returns verdict counts, transitions and example frame IDs. |

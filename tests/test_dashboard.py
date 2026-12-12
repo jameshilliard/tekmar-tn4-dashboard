@@ -482,19 +482,19 @@ class ServerTests(unittest.TestCase):
                 )
             send.assert_not_awaited()
 
-    def test_hardware_traffic_is_read_only_and_json_keeps_u64_precision(self) -> None:
+    def test_hardware_traffic_is_read_only_and_reports_saturated_counts(self) -> None:
         client, gw = self.make_client()
         self.assertEqual(client.get("/api/traffic/ports").status_code, 409)
         reader = AsyncMock(spec=TrafficCounters)
         gw.traffic = reader
-        count = FrameCounts(2**64 - 1, 2**56, 1, 0)
+        count = FrameCounts(2**32 - 1, 2**31, 1, 0)
         reader.port.side_effect = [PortTraffic(p, count, 1, 0, 2) for p in range(5)]
         result = client.get("/api/traffic/ports").json()
-        self.assertEqual(result[4]["rx_valid"], str(2**64 - 1))
-        self.assertEqual(result[0]["tx_attempts"], str(2**56 + 1))
+        self.assertEqual(result[4]["rx_valid"], str(2**32 - 1))
+        self.assertEqual(result[0]["tx_attempts"], str(2**31 + 1))
         path = Tn4Path(2, 0x42, 1)
         reader.device.return_value = DeviceTraffic(path, count)
-        self.assertEqual(client.get("/api/traffic/2/66/1").json()["tx_ack"], str(2**56))
+        self.assertEqual(client.get("/api/traffic/2/66/1").json()["tx_ack"], str(2**31))
         reader.device.assert_awaited_once_with(path)
         self.assertEqual(client.get("/api/traffic/2/66/32").status_code, 422)
 
@@ -522,7 +522,7 @@ class ServerTests(unittest.TestCase):
         client, gw = self.make_client()
         gw.feed.status["connection"] = "online"
         gw.client = AsyncMock(spec=TekmarTn4Client)
-        drops = (0, 1, 2**53 - 1, 2**53 + 1, 2**64 - 1)
+        drops = (0, 1, 2**30 - 1, 2**30 + 1, 2**32 - 1)
         with patch("tekmar_tn4_dashboard.gateway.BridgeManagement", autospec=True) as m:
             m.return_value.trace_state.return_value = NormalTraceState(31, drops)
             resp = client.post(
@@ -807,11 +807,11 @@ class DeviceTests(unittest.IsolatedAsyncioTestCase):
     async def test_ordered_gateway_loss_is_not_an_invalid_frame(self) -> None:
         gateway = Gateway(ENDPOINT)
         trace = NormalTrace(4)
-        count = (1 << 63) + 5
+        count = (1 << 31) + 5
         for body in (
             bytes.fromhex("00 02 01000000 76f00608 00032b0a06000000 01"),
-            bytes.fromhex("05 14") + count.to_bytes(8, "little"),
-            bytes.fromhex("05 00 0100000000000000"),
+            bytes.fromhex("05 14") + count.to_bytes(4, "little"),
+            bytes.fromhex("05 00 01000000"),
         ):
             trace.record(Packet(0xD0, body), outbound=False)
         trace.finish()

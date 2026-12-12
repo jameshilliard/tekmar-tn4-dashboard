@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Coroutine
 from contextlib import AsyncExitStack, suppress
 from functools import partial
@@ -23,7 +22,6 @@ from tekmar_tn4 import (
     FirmwareTarget,
     GatewayEndpoint,
     NormalTrace,
-    PresenceSnapshot,
     ProtocolError,
     StockFirmwareError,
     TekmarTn4Client,
@@ -281,10 +279,7 @@ class Gateway(FrameRenderer):
     async def _presence_updates(self, manager: BridgeManagement) -> None:
         async with manager.watch_presence() as updates:
             async for update in updates:
-                self.feed.presence.apply(update, time.time())
-                if isinstance(update, PresenceSnapshot):
-                    self.feed.status["presence"] = data(update.stats)
-                self.feed.wake()
+                self.feed.presence_update(update)
         raise ConnectionError("Gateway presence stream ended")
 
     async def _operating_updates(self, manager: BridgeManagement) -> None:

@@ -1,5 +1,5 @@
 import { rawEditor, toolEditors, transactionEditors } from "./controls.js";
-import { syncTrafficPanels, trafficPanel } from "./traffic.js";
+import { countLabel, syncTrafficPanels, trafficPanel } from "./traffic.js";
 import { fieldDiagram, parameters as facts, supportedCapabilities, thermostatSummary } from "./parameters.js";
 import { deviceCard, instrument, tracePath, packet } from "./instruments.js";
 import { TraceTabs } from "./traces.js";
@@ -1201,7 +1201,7 @@ function renderDiagnostics() {
   }
   const counters = [...state.counters].sort(
     (a, b) =>
-      Number(BigInt(b.count) > 0n) - Number(BigInt(a.count) > 0n) ||
+      Number(b.count > 0) - Number(a.count > 0) ||
       b.last_seen_ms - a.last_seen_ms,
   );
   const groups = $("#errors");
@@ -1233,7 +1233,7 @@ function renderDiagnostics() {
     if (signature !== group.dataset.signature) {
       rows($("tbody", group), items, "Not reported", 3, (e) => [
         tidy(e.reason),
-        e.count,
+        countLabel(e.count),
         e.count === "0" ? "–" : e.last_seen_ms,
       ]);
       group.dataset.signature = signature;

@@ -266,8 +266,7 @@ class McpHttpTests(unittest.TestCase):
         feed.status["status_cache"] = stats
         row = StatusCache.decode_delta(
             bytes.fromhex(
-                "01 01 0200000000000000 41000000 02 00 01 02 f301"
-                " 010203010100 06 773100000000"
+                "01 01 02000000 41000000 02 00 01 02 f301 010203010100 06 773100000000"
             )
         )
         assert isinstance(row, CachedStatus)
@@ -412,7 +411,7 @@ class McpHttpTests(unittest.TestCase):
             "source": "port_1",
             "reason": "crc",
             "last_seen_ms": 4,
-            "count": str(2**64 - 1),
+            "count": str(2**32 - 1),
         }
         devices = self.tool(client, "list_devices", limit=1)
         self.assertEqual(devices["next_after_key"], "1:01:02")
@@ -426,7 +425,7 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(state["data"]["values"], {"0x001": {}})
         self.assertEqual(
             self.tool(client, "gateway_errors", port=1)["counters"][0]["count"],
-            str(2**64 - 1),
+            str(2**32 - 1),
         )
 
     def test_origin_host_token_and_request_size(self) -> None:

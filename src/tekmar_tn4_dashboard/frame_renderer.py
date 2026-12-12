@@ -340,7 +340,7 @@ class FrameRenderer:
                     [
                         field(1, "Gap", "envelope"),
                         mask,
-                        field(8, f"Dropped records: {sample.dropped}", "envelope"),
+                        field(4, f"Dropped records: {sample.dropped}", "envelope"),
                     ],
                 ),
                 literal_header=packet.type == TYPE_TN4,

@@ -21,26 +21,31 @@ const node = (tag, text) => {
   if (text != null) el.textContent = text;
   return el;
 };
+const maximum = 0xffffffff;
+export function countLabel(value, saturated = Number(value) === maximum) {
+  return Number(value).toLocaleString() + (saturated ? "+" : "");
+}
 function direction(label, total, outcomes, subset, note) {
   const group = node("section"), heading = node("h5", label), bar = node("div"), key = node("div");
   group.className = "traffic-direction"; group.setAttribute("aria-label", label);
   bar.className = "traffic-bar"; bar.setAttribute("aria-hidden", "true");
   key.className = "traffic-key";
-  const value = node("strong", total.toLocaleString());
+  const saturated = total === maximum || outcomes.some(([, n]) => Number(n) === maximum);
+  const value = node("strong", countLabel(total, saturated));
   if (value.textContent.length > 16) value.className = "wide-count";
   group.append(heading, value, bar, key);
   for (const [name, value, style] of outcomes) {
     if (value == null) continue;
-    const count = BigInt(value), item = node("span", name + " " + count.toLocaleString());
+    const count = Number(value), item = node("span", name + " " + countLabel(count));
     item.dataset.outcome = style; key.append(item);
     if (total && count) {
       const part = node("i");
       part.dataset.outcome = style;
-      part.style.flexGrow = String(count * 10000n / total);
+      part.style.flexGrow = String(count * 10000 / total);
       bar.append(part);
     }
   }
-  if (subset != null) group.append(node("small", BigInt(subset).toLocaleString() + " " + note));
+  if (subset != null) group.append(node("small", countLabel(subset) + " " + note));
   return group;
 }
 function flows(rows) {
@@ -49,9 +54,9 @@ function flows(rows) {
   for (const r of rows) {
     const flow = node("div"); flow.className = "traffic-flow";
     if (r.label) flow.append(node("h4", r.label));
-    flow.append(direction("RX frames", BigInt(r.rx_valid) + BigInt(r.rx_invalid ?? 0),
+    flow.append(direction("RX frames", Number(r.rx_valid) + Number(r.rx_invalid ?? 0),
       [["Valid", r.rx_valid, "valid"], ["Invalid", r.rx_invalid, "error"]], r.rx_untracked, "untracked"),
-    direction("TX attempts", BigInt(r.tx_attempts), [["ACK", r.tx_ack, "ack"], ["No ACK", r.tx_no_ack, "no-ack"],
+    direction("TX attempts", Number(r.tx_attempts), [["ACK", r.tx_ack, "ack"], ["No ACK", r.tx_no_ack, "no-ack"],
       ["Failed", r.tx_failed, "error"]], r.tx_unattributed, "unattributed"));
     wrap.append(flow);
   }
@@ -59,7 +64,7 @@ function flows(rows) {
 }
 export function trafficPanel(path = null, nameFor = () => null) {
   const panel = node("section"),
-    heading = node("h3", "Traffic since gateway boot"),
+    heading = node("h3", path ? "Device route traffic" : "Traffic since gateway boot"),
     result = node("div", "Reading counters…");
   panel.className = "traffic-panel";
   panel.append(heading, result);
@@ -100,7 +105,7 @@ export function trafficPanel(path = null, nameFor = () => null) {
     tick();
   });
   if (!path) {
-    const button = node("button", "Read per-device totals"),
+    const button = node("button", "Read tracked routes"),
       devices = node("div");
     button.type = "button";
     button.onclick = async () => {

@@ -185,7 +185,7 @@ def _browser_int(token: str) -> int | str:
 
 
 def display_result(output: str) -> object:
-    """Decode CLI output before a browser can round a 64-bit counter."""
+    """Preserve large integers in CLI output beyond a browser's safe range."""
     if not output:
         return output
     try:

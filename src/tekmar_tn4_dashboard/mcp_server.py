@@ -467,7 +467,7 @@ def diagnostics_server(
     ) -> Row:
         """Get cached firmware lifetime error totals, highest counts first.
 
-        Counts are decimal strings to preserve 64-bit precision. They are not
+        Counts are decimal strings, saturating at 4294967295. They are not
         counts within the trace window. Without port, include UART/gateway errors.
         """
         matching = [

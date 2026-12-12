@@ -31,7 +31,7 @@ MODULE = "tekmar_tn4_dashboard.gateway"
 
 def application(features):
     app = Mock()
-    caps = BridgeCapabilities(7, BridgeMode.NORMAL, 5, features)
+    caps = BridgeCapabilities(8, BridgeMode.NORMAL, 5, features)
     app.identify = AsyncMock(return_value=caps)
     app.firmware_info = AsyncMock(return_value=FirmwareInfo(482, 2, None))
     app.panel = AsyncMock(return_value={})
@@ -42,13 +42,13 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_raw_panel_read_uses_the_active_stream(self):
         gateway = Gateway(ENDPOINT, mode="raw")
         gateway.raw = Mock()
-        panel = PanelState(0, 0, 2**60, 0, 0, 0, False)
+        panel = PanelState(0, 0, 2**31, 0, 0, 0, False)
         gateway.raw.management.panel = AsyncMock(return_value=panel)
         with patch.object(
             gateway, "stop", side_effect=AssertionError("capture interrupted")
         ):
             result = await gateway.command("panel", [], False)
-        self.assertEqual(result["test_presses"], str(2**60))
+        self.assertEqual(result["test_presses"], 2**31)
         gateway.raw.management.panel.assert_awaited_once_with()
 
     async def test_panel_read_preserves_capture_and_compatibility_socket(self):
@@ -58,7 +58,7 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
             async def write_packet(self, packet):
                 panel = bytes.fromhex("0107f04b54")
                 version = bytes.fromhex("01870100000000")
-                payload = {panel: bytes(36), version: bytes.fromhex("0600")}[
+                payload = {panel: bytes(28), version: bytes.fromhex("0600")}[
                     packet.data
                 ]
                 self.queue_packet(Packet(6, b"\x04" + packet.data[1:5] + payload))
@@ -104,9 +104,9 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
                 oid = packet.data[1:5]
                 service = packet.data[0]
                 if oid == bytes.fromhex("01f04b54") and service == 1:
-                    data = bytes.fromhex("07000504")
+                    data = bytes.fromhex("08000504")
                 elif oid == bytes.fromhex("0bf04b54") and service == 1:
-                    data = bytes([mask]) + bytes(5 * 8)
+                    data = bytes([mask]) + bytes(5 * 4)
                 elif oid == bytes.fromhex("0bf04b54") and service == 0:
                     data = packet.data[5:]
                     (mask,) = data
@@ -182,7 +182,7 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
         app = application(BridgeFeature.RAW)
         capture = Packet(1, bytes.fromhex("00 01 04000000 7ff00000 01"))
         result = Packet(1, bytes.fromhex("02 01 00"))
-        gap = Packet(1, bytes.fromhex("05 06 0300000000000000"))
+        gap = Packet(1, bytes.fromhex("05 06 03000000"))
         reset, drained, restored = (asyncio.Event() for _ in range(3))
         connections = 0
 

@@ -7,9 +7,12 @@ from tekmar_tn4 import (
     BlockCacheSnapshot,
     BridgeManagement,
     CachedBlock,
+    CachedStatus,
     DeviceIdentityMismatchError,
     FailureReason,
     NativeBlockBatch,
+    PresenceSnapshot,
+    PresenceStats,
     RejectReason,
     Tn4Address,
     Tn4BlockQuery,
@@ -39,7 +42,7 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         feed = Feed()
         row = BlockCache.decode_delta(
-            bytes.fromhex("01 2a00 0300000000000000 01 23 05 14000201")
+            bytes.fromhex("01 2a00 03000000 01 23 05 14000201")
         )
         assert isinstance(row, CachedBlock)
         feed.cache_update(BlockCacheSnapshot(3, (row,)))
@@ -58,6 +61,26 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(peer.display_unit)
         self.assertEqual(peer.count, 2)
         self.assertFalse(feed.events)
+
+    def test_presence_retirement_discards_peer_controls_and_cached_samples(
+        self,
+    ) -> None:
+        peer = self.feed.tn4_peer(self.key)
+        assert peer
+        path = peer.path
+        self.feed.retained[path] = {(0, None): self.identity.message}
+        self.feed.block_refresh = {"key": self.key}
+        self.feed.status_update(
+            CachedStatus(0, 1, 10, False, path, Tn4Message(0x1F3, path.address, b""))
+        )
+        stats = PresenceStats(124, 0, 2, 100, 0, 1, 1, True)
+        self.feed.presence_update(PresenceSnapshot(stats, (), frozenset({path})))
+        self.assertNotIn(path, self.feed.tn4_state.paths)
+        self.assertNotIn(self.key, self.feed.peers)
+        self.assertNotIn(path, self.feed.retained)
+        self.assertFalse(self.feed.operating)
+        self.assertIsNone(self.feed.block_refresh)
+        self.assertEqual(self.feed.status["presence"]["cache_evictions"], 1)
 
     def test_sparse_block_updates_unwrap_against_elapsed_host_time(self) -> None:
         period = 1 << 32

@@ -314,7 +314,6 @@ def create_app(
         return counters
 
     def counts(c: FrameCounts) -> dict[str, str]:
-        # JSON numbers cannot preserve all 64 bits in a browser.
         return {
             k: str(getattr(c, k))
             for k in ("rx_valid", "tx_attempts", "tx_ack", "tx_no_ack", "tx_failed")
