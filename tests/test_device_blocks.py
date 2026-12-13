@@ -8,6 +8,7 @@ from tekmar_tn4 import (
     BridgeManagement,
     CachedBlock,
     CachedStatus,
+    CacheRemoval,
     DeviceIdentityMismatchError,
     FailureReason,
     NativeBlockBatch,
@@ -37,6 +38,34 @@ def frame(payload: str, tick: int = 1) -> Tn4Frame:
 
 
 class InspectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_retired_slots_are_independent_of_peer_and_capture_history(self) -> None:
+        feed = self.feed
+        peer = feed.tn4_peer(self.key)
+        assert peer
+        row = BlockCache.decode_delta(
+            bytes.fromhex("01 2a00 03000000 01 23 05 14000201")
+        )
+        other = BlockCache.decode_delta(
+            bytes.fromhex("01 2a00 05000000 00 23 06 14000200")
+        )
+        assert isinstance(row, CachedBlock) and isinstance(other, CachedBlock)
+        feed.cache_update(BlockCacheSnapshot(3, (row,)))
+        feed.status_update(
+            CachedStatus(42, 1, 10, False, peer.path, self.identity.message)
+        )
+        self.assertEqual(peer.display_unit, "C")
+        feed.cache_update(CacheRemoval(42, 4))
+        self.assertIsNone(peer.display_unit)
+        self.assertIn(42, feed.operating)
+        feed.cache_update(other)
+        self.assertNotIn(peer.path, feed.retained)
+        self.assertIn(other.path, feed.retained)
+        feed.status_update(CacheRemoval(42, 2))
+        self.assertFalse(feed.operating)
+        self.assertIs(feed.tn4_peer(self.key), peer)
+        self.assertEqual(peer.count, 1)
+        self.assertFalse(feed.events)
+
     def test_mcu_snapshot_restores_units_without_fabricating_peers_or_frames(
         self,
     ) -> None:

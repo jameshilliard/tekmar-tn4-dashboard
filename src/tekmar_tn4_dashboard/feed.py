@@ -11,6 +11,7 @@ from tekmar_tn4 import (
     BlockCacheSnapshot,
     CachedBlock,
     CachedStatus,
+    CacheRemoval,
     CaptureGap,
     DeviceIdentity,
     GatewayTraceGap,
@@ -95,6 +96,7 @@ class Feed:
 
     def reset_sources(self) -> None:
         self.retained: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
+        self._block_slots: dict[int, tuple[Tn4Path, BlockKey]] = {}
         self.operating: dict[int, CachedStatus] = {}
         self.status.pop("status_cache", None)
         self.status.pop("block_cache", None)
@@ -108,6 +110,9 @@ class Feed:
 
     def _discard_peer(self, path: Tn4Path) -> None:
         self.retained.pop(path, None)
+        self._block_slots = {
+            slot: owner for slot, owner in self._block_slots.items() if owner[0] != path
+        }
         key = tn4_key(path.port, path.subnet, path.node)
         self.peers.pop(key, None)
         if self.block_refresh and self.block_refresh["key"] == key:
@@ -230,10 +235,14 @@ class Feed:
                 }
         self.wake()
 
-    def status_update(self, event: StatusSnapshot | CachedStatus) -> None:
+    def status_update(
+        self, event: StatusSnapshot | CachedStatus | CacheRemoval
+    ) -> None:
         """Keep RAM observations separate from live frames and presence evidence."""
         if isinstance(event, StatusSnapshot):
             self.operating = {r.slot: r for r in event.rows}
+        elif isinstance(event, CacheRemoval):
+            self.operating.pop(event.slot, None)
         else:
             self.operating[event.slot] = event
         self.wake()
@@ -287,11 +296,28 @@ class Feed:
         peer.block_version = self.block_version
         self.wake()
 
-    def cache_update(self, event: BlockCacheSnapshot | CachedBlock) -> None:
+    def _remove_block_slot(self, slot: int) -> None:
+        owner = self._block_slots.pop(slot, None)
+        if owner is None:
+            return
+        path, key = owner
+        blocks = self.retained[path]
+        blocks.pop(key, None)
+        if not blocks:
+            del self.retained[path]
+        if peer := self.tn4_peer(tn4_key(path.port, path.subnet, path.node)):
+            peer.blocks.pop(key, None)
+            self._blocks_changed(peer)
+
+    def cache_update(
+        self, event: BlockCacheSnapshot | CachedBlock | CacheRemoval
+    ) -> None:
         """Restore values, never presence, traffic totals or historical frames."""
         if isinstance(event, BlockCacheSnapshot):
             previous, self.retained = self.retained, {}
+            self._block_slots.clear()
             for r in event.rows:
+                self._block_slots[r.slot] = r.path, r.slots.header.key
                 self.retained.setdefault(r.path, {})[r.slots.header.key] = r.message
             for peer in self.peers.values():
                 if not isinstance(peer, Tn4Peer):
@@ -304,7 +330,14 @@ class Feed:
                 if old != current:
                     self._blocks_changed(peer)
             return
+        if isinstance(event, CacheRemoval):
+            self._remove_block_slot(event.slot)
+            return
         path = event.path
+        owner = path, event.slots.header.key
+        if self._block_slots.get(event.slot) != owner:
+            self._remove_block_slot(event.slot)
+            self._block_slots[event.slot] = owner
         blocks = self.retained.setdefault(path, {})
         blocks[event.slots.header.key] = event.message
         if found := self.tn4_peer(tn4_key(path.port, path.subnet, path.node)):
