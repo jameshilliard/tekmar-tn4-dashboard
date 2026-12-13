@@ -229,7 +229,12 @@ class McpHttpTests(unittest.TestCase):
         self.assertFalse(self.tool(client, "operating_status")["available"])
         path = Tn4Path(0, 1, 2)
         row = CachedStatus(
-            5, 2, 70, True, path, Tn4Message(0x3D7, path.address, bytes.fromhex("0000"))
+            305,
+            2,
+            70,
+            True,
+            path,
+            Tn4Message(0x3D7, path.address, bytes.fromhex("0000")),
         )
         feed.status["status_cache"] = {"generation": 2}
         seq = feed.seq
@@ -241,10 +246,10 @@ class McpHttpTests(unittest.TestCase):
                 (r["slot"], r["observed_seconds"], r["capture_gap"])
                 for r in result["rows"]
             ],
-            [(5, 70, True)],
+            [(305, 70, True)],
         )
         self.assertEqual(
-            self.tool(client, "operating_status", after_slot=5)["rows"], []
+            self.tool(client, "operating_status", after_slot=305)["rows"], []
         )
         self.assertEqual(feed.seq, seq)
         self.assertNotIn("0:01:02", feed.peers)
@@ -286,6 +291,7 @@ class McpHttpTests(unittest.TestCase):
             "capacity": 100,
             "payload_used": 15,
             "payload_capacity": 620,
+            "arena_capacity": 22532,
             "families": {"io": 1},
             "evictions": 3,
             "missed_reports": 5,
@@ -293,7 +299,7 @@ class McpHttpTests(unittest.TestCase):
         feed.status["status_cache"] = stats
         row = StatusCache.decode_delta(
             bytes.fromhex(
-                "01 01 02000000 41000000 02 00 01 02 f301 010203010100 06 773100000000"
+                "01 0101 02000000 41000000 02 00 01 02 f301 010203010100 06 773100000000"
             )
         )
         assert isinstance(row, CachedStatus)

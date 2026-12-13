@@ -110,11 +110,13 @@ If a gateway restarts without disconnecting its serial adapter, the dashboard
 reconnects and restores its selected trace and error subscriptions. These
 checks read the gateway itself; an idle field bus does not trigger a reconnect.
 
-**Diagnostics > Operating cache** shows occupied slots by report family
-and pooled byte usage. A full pool can limit retention even with slots
-free. Evictions count older rows displaced by cache pressure; misses count
-incoming samples that did not fit. Neither is a frame log drop. MCP
-`network_status` exposes both counters under `gateway.status_cache`.
+**Diagnostics > Shared device SRAM** shows how much space remains for
+inventory, device presence, route counters, configuration blocks and
+operating samples combined. **Operating cache** counts samples by report
+family. Evictions count older samples displaced by memory pressure;
+misses count incoming samples the gateway could not retain. Neither is a
+frame log drop. MCP `network_status` exposes both counters and the total
+pool size in bytes under `gateway.status_cache`.
 
 Mixed and Trace use separate tN4, tRPC and Gateway tabs with independent
 scroll positions. RX and TX are relative to the gateway on the selected link.

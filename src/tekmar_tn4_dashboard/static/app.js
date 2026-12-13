@@ -1131,17 +1131,26 @@ function renderClients(c) {
   );
 }
 
+function arenaUsage(cache) {
+  const free = cache.payload_capacity - cache.payload_used;
+  if (!cache.arena_capacity) return number(free) + " bytes free";
+  const usage = el("div", null, "status-usage");
+  const meter = el("meter");
+  meter.setAttribute("aria-label", "Shared device SRAM used");
+  meter.max = cache.arena_capacity;
+  meter.value = meter.max - free;
+  usage.append(el("span", "Used"), meter, el("b", Math.round(100 * meter.value / meter.max) + "%"),
+    el("span", number(free) + " of " + number(meter.max) + " bytes free", "status-families"));
+  return usage;
+}
+
 function statusUsage(cache) {
   const usage = el("div", null, "status-usage");
   const families = [
     ["snowmelt", "Snowmelt"], ["io", "I/O"], ["air", "Air"],
     ["demand", "Demand"], ["plant", "Plant"], ["line", "Line"], ["other", "Other"],
   ];
-  const meter = el("meter");
-  meter.setAttribute("aria-label", "Operating cache slots");
-  meter.max = cache.capacity;
-  meter.value = cache.used;
-  usage.append(el("span", "Slots"), meter, el("b", number(cache.used) + " / " + number(cache.capacity)));
+  usage.append(el("b", number(cache.used) + " samples", "status-families"));
   const counts = el("div", null, "status-families");
   for (const [key, label] of families) {
     const count = cache.families[key];
@@ -1213,12 +1222,11 @@ function renderDiagnostics() {
       : "Off"],
     ["Error reporting", st.errors ? "Enabled" : "Off"],
     ...(arena ? [
-      ["Shared device SRAM free", number(arena.payload_capacity - arena.payload_used) + " bytes"],
+      ["Shared device SRAM", arenaUsage(arena)],
     ] : []),
     ...(st.block_cache ? [
-      ["Device block cache", number(st.block_cache.used) + " / " +
-        number(st.block_cache.capacity) + " slots"],
-      ["Block payload storage", number(st.block_cache.payload_used) + " bytes"],
+      ["Device block cache", number(st.block_cache.used) + " blocks · " +
+        number(st.block_cache.payload_used) + " bytes"],
       ["Endpoints with confirmed alternate paths", number(st.block_cache.alias_groups)],
       ["Cache observations", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
@@ -1234,7 +1242,7 @@ function renderDiagnostics() {
     ...(st.presence ? [
       ["Cache evictions", number(st.presence.evicted_rows) + " blocks · " +
         number(st.presence.cache_evictions) + " devices"],
-      ["Presence directory", number(st.presence.used) + " / " + number(st.presence.capacity) +
+      ["Presence directory", number(st.presence.used) +
         " sources · " + number(st.presence.untracked_rx) + " RX not tracked"],
     ] : []),
     ["Capabilities", (st.features || []).map(tidy).join(", ")],

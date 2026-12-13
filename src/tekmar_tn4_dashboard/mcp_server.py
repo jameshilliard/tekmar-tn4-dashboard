@@ -127,11 +127,11 @@ def diagnostics_server(
 
         archive_only has no live gateway. Check recorder drops/errors and retained
         time bounds before interpreting missing traffic; use bus_timeline for gaps.
-        gateway.block_cache, when present, samples both slot and payload-byte usage.
-        gateway.status_cache covers operating samples. Compare used/capacity
-        (slots) and payload_used/payload_capacity (bytes) separately. Subtract
-        payload_used from payload_capacity for shared free bytes at sample time;
-        never add capacities. Inventory and counters also use this arena. families
+        gateway.block_cache and gateway.status_cache report row counts as used;
+        capacity is an ID range, not a storage quota. status_cache.arena_capacity
+        is total shared SRAM in bytes. Subtract payload_used from payload_capacity
+        for free bytes in the same sample. Never add capacities. Blocks, samples,
+        device presence, inventory and counters all share this arena. families
         counts occupied slots. evictions counts rows displaced by pressure;
         missed_reports counts rejected samples. Both accumulate since boot.
         presence.evicted_rows counts reclaimed blocks, cache_evictions whole
@@ -182,7 +182,7 @@ def diagnostics_server(
             int,
             Field(
                 ge=-1,
-                le=254,
+                le=0xFFFE,
                 description="Exclusive MCU slot cursor; -1 starts at the first occupied slot.",
             ),
         ] = -1,
