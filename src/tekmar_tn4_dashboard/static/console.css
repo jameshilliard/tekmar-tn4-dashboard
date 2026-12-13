@@ -174,6 +174,24 @@
 #detail .device-intro:has(.device-identity) { display: flex; align-items: center; gap: 12px; }
 .device-identity .mono { font-size: .8rem; color: var(--muted); }
 #detail:has(.device-sections):has(.block-inspector) { max-width: min(74rem, 96vw); }
+.operating-sample { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.operating-sample > div:first-child {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 5px;
+  overflow-wrap: anywhere;
+}
+.operating-sample small { color: var(--muted); }
+.operating-sample > div:first-child span {
+  padding: 2px 6px;
+  color: #714208;
+  background: #fff0be;
+  border-left: 3px solid #cc8408;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
 #detail:has(.thermostat-config) { max-width: min(74rem, 96vw); }
 #detail .device-intro.thermostat-head { display: grid; grid-template-areas: "art identity controls filter"; grid-template-columns: auto minmax(7rem, max-content) minmax(0, 1fr) auto; }
 .thermostat-head .instrument { grid-area: art; }

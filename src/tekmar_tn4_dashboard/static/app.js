@@ -588,6 +588,7 @@ function blockSection(peer, onRows, screens, settings) {
   return panel.root;
 }
 function updateBlockPanels() {
+  updateOperatingPanels();
   if (openThermostat) {
     const view = openThermostat, d = view.device;
     if (!$("#detail").open || !view.root.isConnected) openThermostat = null;
@@ -618,16 +619,59 @@ function updateRefreshButtons() {
   $("#refresh-devices").disabled = busy || !connected || state.status.connection !== "online" || state.status.mode !== "normal";
   for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
 }
-function operatingPanels(sources) {
-  return sources.flatMap(p => (p.operating_samples || []).map(sample => {
-    const item = el("section", null, "parameter-group");
-    item.append(el("strong", sample.name || "Operating sample"));
-    item.append(el("small", "Bus " + p.port + " · gateway uptime " + number(sample.observed_seconds) +
-      " s" + (sample.capture_gap ? " · capture gap since observation" : ""), "mono"));
-    item.append(fieldDiagram(sample.fields));
-    return item;
-  }));
+function operatingSample(port, sample) {
+  const item = el("section", null, "operating-sample");
+  const header = el("div");
+  header.append(el("strong", sample.name || "Operating sample"),
+    el("small", "Bus " + port + " · uptime " + number(sample.observed_seconds) + " s", "mono"));
+  if (sample.predates_return) header.append(el("span", "Before device returned"));
+  if (sample.capture_gap) header.append(el("span", "Capture gap"));
+  item.append(header, fieldDiagram(sample.fields));
+  return item;
 }
+function operatingPanels(sources) {
+  return sources.filter(p => p.operating_owner && (p.operating_samples.length || state.status.status_cache)).map(p => {
+    const panel = el("div", null, "operating-panel");
+    panel.dataset.key = p.key;
+    panel.dataset.owner = p.operating_owner;
+    panel.dataset.port = p.port;
+    panel.append(...p.operating_samples.map(s => operatingSample(p.port, s)));
+    return panel;
+  });
+}
+function updateOperatingPanels() {
+  if (!$("#detail").open || document.hidden) return;
+  for (const panel of $$("#detail .operating-panel")) {
+    if (panel.closest("[hidden]") || panel.dataset.busy) continue;
+    const version = state.operating_version;
+    if (!connected || state.status.connection !== "online") {
+      panel.replaceChildren(el("p", "Gateway offline", "meta"));
+      delete panel.dataset.version;
+    } else if (Number(panel.dataset.version) !== version) {
+      refreshOperating(panel);
+    }
+  }
+}
+async function refreshOperating(panel) {
+  const {key, owner, port} = panel.dataset;
+  panel.dataset.busy = "true";
+  try {
+    const response = await fetch("/api/peers/" + encodeURIComponent(key) +
+      "/operating?owner=" + encodeURIComponent(owner));
+    if (!response.ok) throw Error(response.status === 404 ?
+      "Device no longer present on this route" : "Operating samples unavailable");
+    const {version, rows} = await response.json();
+    panel.dataset.version = version;
+    panel.replaceChildren(...rows.map(sample => operatingSample(port, sample)));
+    if (!rows.length) panel.append(el("p", "No operating samples yet", "meta"));
+  } catch (err) {
+    panel.replaceChildren(el("p", err.message, "meta"));
+    panel.dataset.version = state.operating_version;
+  } finally {
+    delete panel.dataset.busy;
+  }
+}
+document.addEventListener("visibilitychange", updateOperatingPanels);
 function deviceSections(groups) {
   const root = el("div", null, "device-sections"), nav = el("div", null, "device-switch panel-tabs");
   root.append(nav);
@@ -641,6 +685,7 @@ function deviceSections(groups) {
         p.hidden = p !== page;
       }
       syncTrafficPanels();
+      updateOperatingPanels();
     });
     toggle.setAttribute("aria-pressed", String(!panels.length));
     page.addEventListener("reveal-device-section", () => toggle.click());

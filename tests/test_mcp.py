@@ -251,6 +251,33 @@ class McpHttpTests(unittest.TestCase):
         feed.status_update(StatusSnapshot(3, 81, ()))
         self.assertEqual(self.tool(client, "operating_status")["rows"], [])
 
+    def test_visible_samples_follow_returns_without_crossing_route_owners(self) -> None:
+        client, gateway = self.server()
+        feed = gateway.feed
+        path = Tn4Path(0, 1, 2)
+        message = Tn4Message(0x3D7, path.address, bytes.fromhex("0000"))
+        key = feed.observe(Tn4Frame(0, 1, message.to_bytes()))
+        feed.status_update(
+            CachedStatus(5, 2, 10, False, path, message, predates_return=True)
+        )
+        peer = client.get(f"/api/peers/{key}").json()
+        url = f"/api/peers/{key}/operating?owner={peer['operating_owner']}"
+        before = client.get(url).json()
+        self.assertEqual(before["rows"], peer["operating_samples"])
+        self.assertEqual(
+            before["rows"], self.tool(client, "operating_status", key=key)["rows"]
+        )
+        self.assertTrue(before["rows"][0]["predates_return"])
+        self.assertFalse(before["rows"][0]["capture_gap"])
+        feed.status_update(CachedStatus(5, 3, 190, False, path, message))
+        after = client.get(url).json()
+        self.assertFalse(after["rows"][0]["predates_return"])
+        self.assertGreater(after["version"], before["version"])
+        self.assertEqual(after["version"], feed.snapshot()["operating_version"])
+        feed.reset_sources()
+        feed.observe(Tn4Frame(0, 2, message.to_bytes()))
+        self.assertEqual(client.get(url).status_code, 404)
+
     def test_operating_cache_pressure_and_retained_channel_fields(self) -> None:
         client, gateway = self.server()
         feed = gateway.feed

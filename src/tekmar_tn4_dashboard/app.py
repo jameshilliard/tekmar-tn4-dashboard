@@ -262,6 +262,13 @@ def create_app(
             else [],
         }
 
+    @app.get("/api/peers/{key}/operating")
+    async def operating(key: str, owner: str) -> dict[str, Any]:
+        peer = feed.tn4_peer(key)
+        if peer is None or peer.owner.hex != owner:
+            raise HTTPException(404, "Operating samples no longer belong to this peer")
+        return {"version": feed.operating_version, "rows": feed.status_samples(key)}
+
     @app.get("/api/peers/{key}/blocks")
     async def blocks(key: str) -> dict[str, Any]:
         if (peer := feed.tn4_peer(key)) is None:

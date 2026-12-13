@@ -69,6 +69,7 @@ class Feed:
         self.frame_log: FrameLog | None = None
         self.seq = 0
         self.block_version = 0
+        self.operating_version = 0
         self.block_refresh: Row | None = None
         self.changed = asyncio.Event()
         self.status: Row = {
@@ -98,6 +99,7 @@ class Feed:
         self.retained: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
         self._block_slots: dict[int, tuple[Tn4Path, BlockKey]] = {}
         self.operating: dict[int, CachedStatus] = {}
+        self.operating_version += 1
         self.status.pop("status_cache", None)
         self.status.pop("block_cache", None)
         self.status.pop("presence", None)
@@ -199,6 +201,7 @@ class Feed:
         if not isinstance(peer, Tn4Peer):
             return peer.details()
         record = peer.details(self.tn4_state)
+        record["operating_owner"] = peer.owner.hex
         record["operating_samples"] = self.status_samples(peer.key)
         return record
 
@@ -215,6 +218,7 @@ class Feed:
                         "message_id": row.message.message_id,
                         "observed_seconds": row.observed_seconds,
                         "capture_gap": row.capture_gap,
+                        "predates_return": row.predates_return,
                         "fields": row.decoded,
                     }
                 )
@@ -233,6 +237,7 @@ class Feed:
                     for slot, row in self.operating.items()
                     if row.path not in event.retired_paths
                 }
+                self.operating_version += 1
         self.wake()
 
     def status_update(
@@ -245,6 +250,7 @@ class Feed:
             self.operating.pop(event.slot, None)
         else:
             self.operating[event.slot] = event
+        self.operating_version += 1
         self.wake()
 
     def _presence_identity(self, path: Tn4Path) -> DeviceIdentity | None:
@@ -445,6 +451,7 @@ class Feed:
             "type": "snapshot" if reset else "delta",
             "seq": self.seq,
             "block_refresh": self.block_refresh,
+            "operating_version": self.operating_version,
             "events": events,
             "skipped": max(0, events[0]["seq"] - 1 - since)
             if reset and events and since is not None

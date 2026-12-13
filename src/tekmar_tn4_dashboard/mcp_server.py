@@ -195,6 +195,8 @@ def diagnostics_server(
         after a resync. observed_seconds is gateway uptime when last verified in
         this snapshot/delta, not Unix time. Unchanged repeats refresh MCU RAM
         without a delta. capture_gap marks a sample not reconfirmed after loss.
+        predates_return means a peer was heard again after silence but has not
+        reconfirmed this value. Treat either flag as historical, not current.
         I/O fields may include a label and count from the last matching discovery,
         not the latest frame. Use trace_search for exact traffic. Check
         network_status.gateway.status_cache for pressure and family counts.
