@@ -51,6 +51,29 @@ class LaunchDefaultsTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_update_trace_separates_owner_and_phase(self) -> None:
+        for service, phase, label in (
+            (0, 1, "Acquire"),
+            (3, 1, "Granted"),
+            (3, 2, "Complete"),
+            (3, 3, "Busy"),
+        ):
+            msg = TrpcPacket.from_bytes(
+                bytes([service])
+                + bytes.fromhex("1bf04b54")
+                + bytes([phase])
+                + bytes.fromhex("0123456789abcdef")
+            )
+            packet = msg.to_packet()
+            parts = trpc_spans(packet, msg)
+            self.assertEqual(trpc_quality(packet, msg, parts)[0], "good")
+            self.assertEqual([p["size"] for p in parts], [1, 4, 1, 8])
+            self.assertEqual(parts[2]["label"], label)
+            self.assertEqual(parts[3]["label"], "Update ID: efcdab8967452301")
+        for data in ("00 1bf04b54 03 0123456789abcdef", "03 1bf04b54 02 00"):
+            msg = TrpcPacket.from_bytes(bytes.fromhex(data))
+            self.assertEqual(trpc_view(msg.to_packet(), msg)[2], "partial")
+
     def test_client_announcements_have_distinct_trace_fields(self) -> None:
         for service in (0, 2):
             msg = TrpcPacket.from_bytes(

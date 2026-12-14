@@ -90,8 +90,15 @@ Under **Gateway clients**, each cooperating Normal-mode application announces
 its role, tekmar-tn4 package version and a random per-connection ID. The
 gateway relays these announcements even when clients cannot see each other's
 requests. A clean departure removes the row; silent sessions expire after
-90 seconds. A missing row does not prove the link is exclusive. Use one
-updater and keep other clients off the UART during programming.
+90 seconds. A missing row does not prove the link is exclusive.
+
+Use one designated updater. On a coordinated firmware handoff, tekmarshark
+stops sending and waits for the updater's verified completion or five full
+minutes without ISP traffic. Every fragment of an ISP reply extends the wait.
+It reconnects to refresh state, not to overwrite a different build or take
+over an abandoned ROM session. The tRPC trace identifies grants, busy replies
+and completion by update ID. Older gateways and manual ROM entry require
+exclusive access to the UART.
 
 **Compatibility clients** shows the listener, active peers, directional counts,
 filtered input, recent activity and the last 16 disconnects.

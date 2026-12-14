@@ -21,7 +21,7 @@ from tekmar_tn4 import (
     TrpcService,
 )
 from tekmar_tn4.management import BridgeMethod
-from tekmar_tn4.protocol.bridge import Announcement
+from tekmar_tn4.protocol.bridge import Announcement, UpdatePhase, UpdateSession
 from tekmar_tn4.protocol.tn4 import DecodeAssessment, DecodeQuality, assess_observation
 from tekmar_tn4.protocol.trpc import method_spec
 
@@ -361,6 +361,27 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
         result[0]["coverage"] = "unknown"
     if message.method_name is None and message.method_id not in BridgeMethod:
         result[1]["coverage"] = "unknown"
+    if message.method_id == BridgeMethod.UPDATE_SESSION:
+        body = message.extra
+        notice = UpdateSession.decode(body)
+        response = message.service is TrpcService.RESPONSE_UPDATE
+        if notice is None or not (
+            response
+            or (
+                message.service is TrpcService.UPDATE
+                and notice.phase is not UpdatePhase.BUSY
+            )
+        ):
+            result[1]["coverage"] = "unknown"
+            if body:
+                result.append(span(body, "Unrecognized update notice", "unknown"))
+        else:
+            phase = notice.phase.name.title()
+            if response and notice.phase is UpdatePhase.ACQUIRE:
+                phase = "Granted"
+            result.append(span(body[:1], phase, "field"))
+            result.append(span(body[1:], f"Update ID: {notice.owner:016x}", "field"))
+        return result
     if message.method_id == BridgeMethod.CLIENT_PRESENCE:
         body = message.extra
         client = Announcement.decode(body)

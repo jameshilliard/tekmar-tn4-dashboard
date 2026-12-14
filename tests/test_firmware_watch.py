@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from tekmar_tn4 import (
     FirmwareImageUnavailableError,
     GatewayEndpoint,
+    PeerFirmwareError,
     StockFirmwareError,
 )
 
@@ -24,7 +25,12 @@ class FirmwareWatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_checks_every_connection_including_when_stock_monitoring_is_allowed(
         self,
     ):
-        for result in (False, True, FirmwareImageUnavailableError()):
+        for result, expected in (
+            (False, "current"),
+            (True, "current"),
+            (FirmwareImageUnavailableError(), "missing_image"),
+            (PeerFirmwareError(), "peer"),
+        ):
             notify = Mock()
             with (
                 patch(
@@ -35,10 +41,29 @@ class FirmwareWatchTests(unittest.IsolatedAsyncioTestCase):
                 async with managed_gateway(ENDPOINT, True, notify) as app:
                     self.assertEqual(app, "application")
             install.assert_awaited_once_with(ENDPOINT)
-            self.assertEqual(
-                notify.call_args.args[0],
-                "missing_image" if isinstance(result, Exception) else "current",
-            )
+            self.assertEqual(notify.call_args.args[0], expected)
+
+    async def test_stopping_during_another_update_cancels_only_the_wait(self):
+        started = asyncio.Event()
+        notify = Mock()
+        endpoint = Mock(spec=GatewayEndpoint, waiting_for_update=True)
+
+        async def listen(endpoint):
+            started.set()
+            await asyncio.Event().wait()
+
+        async def connect():
+            async with managed_gateway(endpoint, False, notify):
+                self.fail("must not enter a session while another client programs")
+
+        with patch(MODULE + "install_firmware", listen):
+            task = asyncio.create_task(connect())
+            await started.wait()
+            self.assertEqual(notify.call_args.args[0], "waiting")
+            task.cancel()
+            async with asyncio.timeout(1):
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
 
     async def test_stock_is_actionable_but_timeout_does_not_mean_stock(self):
         for failure in (StockFirmwareError(), TimeoutError()):

@@ -8,6 +8,7 @@ from tekmar_tn4 import (
     BridgeClient,
     FirmwareImageUnavailableError,
     GatewayEndpoint,
+    PeerFirmwareError,
     StockFirmwareError,
     TekmarError,
     TekmarTn4Client,
@@ -42,8 +43,12 @@ async def stock_at_factory_speed(endpoint: GatewayEndpoint) -> GatewayEndpoint |
 async def managed_gateway(
     endpoint: GatewayEndpoint, allow_stock: bool, notify: Callable[[str, str], None]
 ) -> AsyncIterator[BridgeClient | TekmarTn4Client]:
-    notify("checking", "Checking gateway firmware")
+    if endpoint.waiting_for_update:
+        notify("waiting", "Waiting for another client's firmware update")
+    else:
+        notify("checking", "Checking gateway firmware")
     image = True
+    peer = False
     stock_endpoint = endpoint
     async with AsyncExitStack() as stack:
         try:
@@ -52,12 +57,16 @@ async def managed_gateway(
                 updated = await asyncio.shield(task)
             except asyncio.CancelledError:
                 # Do not hand the serial line to another operation halfway through flash.
+                if endpoint.waiting_for_update:
+                    task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
                 raise
+            except PeerFirmwareError:
+                peer = True
+                updated = False
             except FirmwareImageUnavailableError:
                 image = False
                 updated = False
-                notify("missing_image", "No bundled firmware image installed")
             app: BridgeClient | TekmarTn4Client = await stack.enter_async_context(
                 identified(endpoint)
             )
@@ -70,16 +79,14 @@ async def managed_gateway(
             stock_endpoint, stock = factory, True
         else:
             stock = False
-            notify(
-                "current" if image else "missing_image",
-                "Gateway firmware updated and verified"
-                if updated
-                else (
-                    "Gateway firmware matches the bundled image"
-                    if image
-                    else "No bundled firmware image installed"
-                ),
-            )
+            if peer:
+                notify("peer", "Another client installed a different firmware build")
+            elif not image:
+                notify("missing_image", "No bundled firmware image installed")
+            elif updated:
+                notify("current", "Gateway firmware updated and verified")
+            else:
+                notify("current", "Gateway firmware matches the bundled image")
         if stock:
             notify(
                 "manual" if image else "stock_missing_image", "Stock firmware detected"
