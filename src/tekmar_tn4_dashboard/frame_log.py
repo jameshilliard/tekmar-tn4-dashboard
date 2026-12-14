@@ -16,7 +16,10 @@ from .database import reserve_private_file, transaction
 
 Row = dict[str, Any]
 
-DEFAULT_RECORDS = 250_000
+_MIB = 1024 * 1024
+DEFAULT_LOG_MIB = 256
+_PRUNE_RESERVE = 256 * 1024
+_PRUNE_ESTIMATE_BYTES_PER_ROW = 4096
 _QUEUE = 2048
 _BATCH = 256
 _COMMIT_INTERVAL = 0.2
@@ -67,13 +70,20 @@ class _Loss:
 
 class FrameLog:
     def __init__(
-        self, path: Path, max_records: int = DEFAULT_RECORDS, *, read_only: bool = False
+        self,
+        path: Path,
+        max_records: int | None = None,
+        *,
+        max_mib: int = DEFAULT_LOG_MIB,
+        read_only: bool = False,
     ) -> None:
-        if max_records < 1:
+        if max_mib < 1 or (max_records is not None and max_records < 1):
             raise ValueError("frame log retention must be positive")
         self.path = path.absolute()
         self.read_only = read_only
         self.max_records = max_records
+        self.max_bytes = max_mib * _MIB
+        self.database_bytes = 0
         self.run_id = uuid4().hex
         self.archive_id = ""
         # Reserve one position for the first drop even when all data slots are full.
@@ -114,6 +124,8 @@ class FrameLog:
         await FrameLog._ensure_full_vacuum(db, writable=writable)
         if writable:
             await db.execute_fetchall("PRAGMA journal_mode=WAL")
+            # Recycle the WAL after a checkpoint, including after a large trim.
+            await db.execute_fetchall(f"PRAGMA journal_size_limit={4 * _MIB}")
         ((identity,),) = await db.execute_fetchall("SELECT identity FROM archive")
         return str(identity)
 
@@ -140,11 +152,19 @@ class FrameLog:
         if self.read_only:
             async with self._reader() as db:
                 self.archive_id = await self._prepare(db, writable=False)
+                self.database_bytes = await self._size(db)
         else:
             await asyncio.to_thread(reserve_private_file, self.path)
             db = await aiosqlite.connect(self.path)
             try:
                 self.archive_id = await self._prepare(db, writable=True)
+                self.database_bytes = await self._size(db)
+                # A reduced budget can be many batches smaller than the old
+                # database. Bound each maintenance transaction and its WAL.
+                while self.database_bytes > self.max_bytes:
+                    async with transaction(db, immediate=True):
+                        size = await self._prune_batch(db, self.database_bytes)
+                    self.database_bytes = size
             except BaseException:
                 await db.close()
                 raise
@@ -164,6 +184,8 @@ class FrameLog:
             "archive_id": self.archive_id,
             "run_id": None if self.read_only else self.run_id,
             "retention_records": None if self.read_only else self.max_records,
+            "retention_bytes": None if self.read_only else self.max_bytes,
+            "database_bytes": self.database_bytes,
             "queued": self.queue.qsize(),
             "written_this_run": self.written,
             "dropped_this_run": self.dropped,
@@ -195,6 +217,31 @@ class FrameLog:
             }
         )
 
+    @staticmethod
+    async def _size(db: aiosqlite.Connection) -> int:
+        # Includes indexes and committed WAL pages. FULL auto-vacuum releases
+        # free pages at commit, so discount them inside the write transaction.
+        ((size,),) = await db.execute_fetchall(
+            "SELECT page_size * (page_count - freelist_count) "
+            "FROM pragma_page_size, pragma_page_count, pragma_freelist_count"
+        )
+        return int(size)
+
+    async def _prune_batch(self, db: aiosqlite.Connection, size: int) -> int:
+        # Leave a little room for subsequent writes. Never delete the newest
+        # record or depend on timestamps, JSON size or consecutive archive IDs.
+        reserve = min(self.max_bytes // 64, _PRUNE_RESERVE)
+        estimate = (size - self.max_bytes + reserve) // _PRUNE_ESTIMATE_BYTES_PER_ROW
+        count = min(_BATCH, max(1, estimate))
+        async with db.execute(
+            "DELETE FROM frames WHERE id IN (SELECT id FROM frames "
+            "WHERE id < (SELECT MAX(id) FROM frames) ORDER BY id LIMIT ?)",
+            (count,),
+        ) as deleted:
+            if not deleted.rowcount:
+                raise aiosqlite.OperationalError("Newest frame exceeds log budget")
+        return await self._size(db)
+
     async def _insert(self, db: aiosqlite.Connection, batch: list[Row]) -> None:
         async with transaction(db):
             await db.executemany(
@@ -212,10 +259,15 @@ class FrameLog:
                     for r in batch
                 ),
             )
-            await db.execute(
-                "DELETE FROM frames WHERE id <= (SELECT MAX(id) FROM frames) - ?",
-                (self.max_records,),
-            )
+            if self.max_records is not None:
+                await db.execute(
+                    "DELETE FROM frames WHERE id <= (SELECT MAX(id) FROM frames) - ?",
+                    (self.max_records,),
+                )
+            size = await self._size(db)
+            while size > self.max_bytes:
+                size = await self._prune_batch(db, size)
+        self.database_bytes = size
 
     async def _write(self, db: aiosqlite.Connection) -> None:
         try:
@@ -265,6 +317,46 @@ class FrameLog:
         if page["records"] and (row := page["records"][0])["id"] == frame_id:
             return dict(row)
         return None
+
+    async def summary(self) -> Row:
+        """Read committed bounds and verdicts without decoding the frame corpus."""
+        async with self._reader() as db:
+            await db.execute("BEGIN")
+            ((identity, first, last, earliest, latest),) = await db.execute_fetchall(
+                "SELECT identity, (SELECT MIN(id) FROM frames), "
+                "(SELECT MAX(id) FROM frames), (SELECT MIN(at) FROM frames), "
+                "(SELECT MAX(at) FROM frames) FROM archive"
+            )
+            if identity != self.archive_id:
+                raise ValueError(
+                    "The frame archive changed; reopen it before continuing"
+                )
+            size = await self._size(db)
+            verdicts = await db.execute_fetchall(
+                "SELECT quality, COUNT(*) FROM frames GROUP BY quality"
+            )
+            counts = {str(quality): int(n) for quality, n in verdicts}
+            ((gaps, first_gap, last_gap),) = await db.execute_fetchall(
+                "SELECT COUNT(*), MIN(id), MAX(id) FROM frames "
+                "WHERE layer='system' AND json_extract(record,'$.direction')='gap'"
+            )
+        return {
+            "archive_id": identity,
+            "oldest_id": first,
+            "latest_id": last,
+            "through_id": last or 0,
+            "retention_truncated": first is not None and first > 1,
+            "earliest_at": earliest,
+            "latest_at": latest,
+            "records": sum(counts.values()),
+            "captured_quality": counts,
+            "gap_markers": gaps,
+            "first_gap_id": first_gap,
+            "last_gap_id": last_gap,
+            "database_bytes": size,
+            "retention_bytes": None if self.read_only else self.max_bytes,
+            "retention_records": None if self.read_only else self.max_records,
+        }
 
     async def previous_sources(self) -> dict[str, float]:
         """Earliest retained peer RX at an address, excluding the current capture."""

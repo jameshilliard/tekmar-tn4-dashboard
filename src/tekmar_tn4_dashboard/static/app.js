@@ -33,6 +33,7 @@ const icon = (name) => {
 };
 $$("[data-icon]").forEach((n) => n.replaceWith(icon(n.dataset.icon)));
 const number = (n) => new Intl.NumberFormat().format(n);
+const MiB = 1024 * 1024;
 const stamp = (n) =>
   new Date(n * 1000).toLocaleTimeString(undefined, { hour12: false });
 const hex = (n) => "0x" + Number(n).toString(16).toUpperCase().padStart(2, "0");
@@ -1242,6 +1243,10 @@ function renderDiagnostics() {
       ? (st.frame_log.write_error || number(st.frame_log.written_this_run) + " written · " +
         number(st.frame_log.dropped_this_run) + " dropped")
       : "Off"],
+    ...(st.frame_log?.database_bytes != null ? [
+      ["Archive storage", (st.frame_log.database_bytes / MiB).toFixed(1) +
+        (st.frame_log.retention_bytes ? " / " + number(st.frame_log.retention_bytes / MiB) : "") + " MiB"],
+    ] : []),
     ["Error reporting", st.errors ? "Enabled" : "Off"],
     ...(arena ? [
       ["Shared device SRAM", arenaUsage(arena)],

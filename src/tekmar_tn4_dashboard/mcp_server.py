@@ -115,7 +115,7 @@ def diagnostics_server(
             "New Normal captures use the dedicated bus trace; older 485 archives can contain additional host envelopes. "
             "A link ACK is not application acceptance. "
             "Check retention, capture gaps, and connection state before concluding "
-            "that a port or device was silent. For historical parser testing use "
+            "that a port or device was silent. For historical parser testing check archive_summary, then use "
             "archive_search, archive_frame and archive_coverage with a fixed through_id. "
             "For device identity use list_devices then device_state; use gateway_errors for lifetime totals. "
             "Never substitute an in-memory seq for an archive ID. For a visual finding "
@@ -134,8 +134,9 @@ def diagnostics_server(
     async def network_status() -> Row:
         """Start here: check gateway connection, trace coverage, ports and frame_log health.
 
-        archive_only has no live gateway. Check recorder drops/errors and retained
-        time bounds before interpreting missing traffic; use bus_timeline for gaps.
+        archive_only has no live gateway. Check recorder drops/errors and compare
+        database_bytes to retention_bytes. Check archive_summary for retained
+        times and IDs; use bus_timeline for gaps in the live history.
         gateway.block_cache and gateway.status_cache report row counts as used;
         capacity is an ID range, not a storage quota. status_cache.arena_capacity
         is total shared SRAM in bytes. Subtract payload_used from payload_capacity

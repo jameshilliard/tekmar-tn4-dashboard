@@ -44,6 +44,25 @@ def archive_tools(mcp: MCPServer, feed: Feed, readonly: ToolAnnotations) -> None
         with tool_input():
             return await archive().page(query, limit)
 
+    @mcp.tool(title="Check retained archive span and storage", annotations=readonly)
+    async def archive_summary() -> Row:
+        """Read one committed archive snapshot. No arguments, changes or gateway traffic.
+
+        Check this before historical analysis. records includes gap markers;
+        captured_quality counts original verdicts, not current decoder coverage.
+        earliest_at and latest_at are Unix seconds, not proof of continuous capture.
+        gap_markers counts reported interruptions, not lost frames. Inspect
+        first_gap_id or last_gap_id with archive_frame for the recorded details.
+        For a nonempty log, use after_id=oldest_id-1 and the returned through_id
+        with archive_search or archive_coverage. These are durable IDs, not live
+        sequence numbers. Check archive_id and oldest_id again after paging:
+        retention_truncated means earlier IDs are gone, and reads do not pin data.
+        database_bytes includes indexes but not temporary WAL or shared memory.
+        retention_bytes and optional retention_records are null for read-only logs.
+        """
+        with tool_input():
+            return await archive().summary()
+
     @mcp.tool(title="Search the persistent frame archive", annotations=readonly)
     async def archive_search(
         after_id: AfterId = 0,

@@ -34,6 +34,27 @@ class FrameLogCliTests(unittest.TestCase):
                 main()
                 self.assertEqual(app.call_args.args[0] is not None, bool(link))
                 self.assertEqual(app.call_args.kwargs["frame_log"].read_only, not link)
+                self.assertIsNone(app.call_args.kwargs["frame_log"].max_records)
+
+    def test_size_option_requires_positive_budget_and_live_recording(self) -> None:
+        live = ["--tcp", "192.0.2.1:3001"]
+        log = ["--frame-log", "example.sqlite3"]
+        for args, budget in ((live, "8"), (log, "8"), (live + log, "0")):
+            with (
+                self.subTest(args=args, budget=budget),
+                patch("sys.argv", ["dashboard", *args, "--frame-log-mib", budget]),
+                patch("sys.stderr"),
+                self.assertRaises(SystemExit) as error,
+            ):
+                main()
+            self.assertEqual(error.exception.code, 2)
+        with (
+            patch("sys.argv", ["dashboard", *live, *log, "--frame-log-mib", "8"]),
+            patch("tekmar_tn4_dashboard.main.create_app") as app,
+            patch("tekmar_tn4_dashboard.main.uvicorn.run"),
+        ):
+            main()
+        self.assertEqual(app.call_args.kwargs["frame_log"].max_bytes, 8 * 1024**2)
 
     def test_no_arguments_does_not_invent_a_live_endpoint(self) -> None:
         with (
@@ -49,6 +70,57 @@ class FrameLogCliTests(unittest.TestCase):
 class FrameLogTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.path = Path(self.enterContext(TemporaryDirectory())) / "frames.sqlite3"
+
+    @staticmethod
+    def offer_frames(log: FrameLog, count: int) -> None:
+        for seq in range(1, count + 1):
+            log.offer(
+                {
+                    "seq": seq,
+                    "at": float(count + 1 - seq),
+                    "layer": "tn4",
+                    "direction": "rx",
+                    "quality": "good",
+                    "wire_hex": "ab" * (1200 if seq % 2 else 150),
+                },
+                1,
+                local_alerts=False,
+            )
+
+    async def test_size_retention_keeps_newest_ids_not_newest_timestamps(self) -> None:
+        async with FrameLog(self.path, max_mib=1) as log:
+            empty = await log.summary()
+            self.assertEqual(empty["through_id"], 0)
+            self.assertIsNone(empty["earliest_at"])
+            self.assertEqual(empty["captured_quality"], {})
+            self.offer_frames(log, 900)
+        self.assertEqual((log.written, log.dropped), (900, 0))
+        summary = await log.summary()
+        self.assertTrue(summary["retention_truncated"])
+        self.assertEqual(summary["latest_id"], 900)
+        self.assertEqual(summary["records"], 901 - summary["oldest_id"])
+        self.assertEqual(summary["earliest_at"], 1)
+        self.assertEqual(summary["latest_at"], summary["records"])
+        self.assertEqual(summary["database_bytes"], log.status()["database_bytes"])
+        self.assertLessEqual(summary["database_bytes"], 1024**2)
+        self.assertLessEqual(self.path.stat().st_size, 1024**2)
+
+    async def test_lower_budget_trims_only_when_opened_for_writing(self) -> None:
+        async with FrameLog(self.path) as log:
+            self.offer_frames(log, 900)
+        async with FrameLog(self.path, read_only=True, max_mib=1) as reader:
+            summary = await reader.summary()
+            self.assertGreater(summary["database_bytes"], 1024**2)
+            self.assertEqual(summary["records"], 900)
+            self.assertFalse(summary["retention_truncated"])
+        async with FrameLog(self.path, max_mib=1) as writer:
+            trimmed = await writer.summary()
+            self.assertLessEqual(trimmed["database_bytes"], 1024**2)
+            self.assertEqual(trimmed["archive_id"], summary["archive_id"])
+            self.assertGreater(trimmed["oldest_id"], 1)
+            self.assertEqual(trimmed["through_id"], 900)
+            self.offer_frames(writer, 1)
+        self.assertEqual((await writer.summary())["latest_id"], 901)
 
     async def test_restart_retention_stable_watermark_and_read_only(self) -> None:
         async def record(n: int) -> FrameLog:

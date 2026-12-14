@@ -183,6 +183,7 @@ class McpHttpTests(unittest.TestCase):
                 "device_presence",
                 "device_state",
                 "gateway_errors",
+                "archive_summary",
                 "archive_search",
                 "archive_frame",
                 "archive_coverage",
@@ -404,7 +405,19 @@ class McpHttpTests(unittest.TestCase):
             status = self.tool(client, "network_status")
             self.assertTrue(status["frame_log"]["read_only"])
             self.assertEqual(status["gateway"]["connection"], "archive_only")
+            summary = self.tool(client, "archive_summary")
+            self.assertEqual(summary["records"], 2)
+            self.assertEqual(summary["through_id"], 2)
+            self.assertEqual(summary["captured_quality"], {"partial": 1, "info": 1})
+            self.assertEqual(summary["gap_markers"], 1)
+            self.assertEqual(summary["first_gap_id"], 2)
+            self.assertEqual(summary["last_gap_id"], 2)
+            self.assertIsNone(summary["retention_bytes"])
+            self.assertEqual(
+                summary["database_bytes"], status["frame_log"]["database_bytes"]
+            )
             page = self.tool(client, "archive_search", captured_quality="partial")
+            self.assertEqual(summary["archive_id"], page["archive_id"])
             self.assertEqual([r["id"] for r in page["records"]], [1])
             self.assertNotIn("wire_hex", page["records"][0])
             first = self.tool(client, "archive_coverage", limit=1)
@@ -449,6 +462,12 @@ class McpHttpTests(unittest.TestCase):
                 gateway._wire, Packet(6, bytes.fromhex("02 07010000 8000")), False
             )
             self.assertTrue(committed.wait(3))
+            summary = self.tool(client, "archive_summary")
+            self.assertEqual(summary["captured_quality"], {"good": 1})
+            self.assertEqual(summary["gap_markers"], 0)
+            self.assertIsNone(summary["first_gap_id"])
+            self.assertEqual(summary["retention_bytes"], archive.max_bytes)
+            self.assertEqual(summary["database_bytes"], archive.database_bytes)
             self.assertEqual(
                 self.tool(client, "archive_coverage")["current"], {"good": 1}
             )

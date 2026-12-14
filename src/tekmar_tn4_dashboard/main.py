@@ -9,7 +9,7 @@ import uvicorn
 from tekmar_tn4 import GatewayEndpoint
 
 from .app import create_app
-from .frame_log import DEFAULT_RECORDS, FrameLog
+from .frame_log import DEFAULT_LOG_MIB, FrameLog
 from .gateway import Gateway
 
 _CUSTOM_SERIAL_BAUDRATE = 187500
@@ -53,10 +53,16 @@ def main() -> None:
         help="browse this archive in Viewfinder and MCP; append frames when a gateway is connected",
     )
     parser.add_argument(
+        "--frame-log-mib",
+        type=int,
+        metavar="MIB",
+        help=f"maximum SQLite database size including indexes (default {DEFAULT_LOG_MIB} MiB)",
+    )
+    parser.add_argument(
         "--frame-log-records",
         type=int,
         metavar="COUNT",
-        help=f"retain this many records in --frame-log (default {DEFAULT_RECORDS})",
+        help="optional additional record count limit (default: no count limit)",
     )
     parser.add_argument("--baudrate", type=int)
     parser.add_argument("--vendor", action="store_true")
@@ -109,12 +115,14 @@ def main() -> None:
     )
     args = parser.parse_args()
     live = args.serial is not None or args.tcp is not None
-    if args.frame_log_records is not None and (
-        not live or args.frame_log is None or args.frame_log_records < 1
+    for flag, value in (
+        ("--frame-log-mib", args.frame_log_mib),
+        ("--frame-log-records", args.frame_log_records),
     ):
-        parser.error(
-            "--frame-log-records requires live recording, --frame-log and a positive count"
-        )
+        if value is not None and (not live or args.frame_log is None or value < 1):
+            parser.error(
+                f"{flag} requires live recording, --frame-log and a positive integer"
+            )
     if args.compat_port and not live:
         parser.error("--compat-port requires a live gateway")
     if args.compat_host and args.compat_port is None:
@@ -157,7 +165,8 @@ def main() -> None:
     frame_log = (
         FrameLog(
             args.frame_log,
-            args.frame_log_records or DEFAULT_RECORDS,
+            args.frame_log_records,
+            max_mib=args.frame_log_mib or DEFAULT_LOG_MIB,
             read_only=not live,
         )
         if args.frame_log

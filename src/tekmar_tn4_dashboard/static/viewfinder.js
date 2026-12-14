@@ -186,7 +186,7 @@ export class Viewfinder {
               " · Snapshot through #" +
               this.through
             : "No matching historical records") +
-          (page.retention_truncated ? " · Earlier records expired" : "");
+          (page.retention_truncated ? " · Older records pruned" : "");
       if (target && target.archive !== this.archive)
         throw Error("This link belongs to a different archive");
       const id =

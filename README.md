@@ -258,6 +258,7 @@ settings, or update firmware.
 | `device_presence` | List last confirmed peer RX, known model, confirmed receive buses and earlier recorded addresses without polling devices. The same directory is under Diagnostics. |
 | `operating_status` | Page through cached operating samples by MCU slot, optionally filtering by device key. I/O values may include the retained discovery label. |
 | `gateway_errors` | Read cached 32-bit firmware error totals, distinct from observed event counts. |
+| `archive_summary` | Check storage usage, retained times and IDs, and original verdict counts without replaying frames. |
 | `archive_search` | Find durable frame IDs by capture time, port, layer, native message or original verdict. |
 | `archive_frame` | Inspect one archived frame's raw bytes and compare the original fields to a fresh decode. |
 | `archive_coverage` | Replay a fixed range with the installed parser. Returns verdict counts, transitions and example frame IDs. |
@@ -324,8 +325,17 @@ unless configured; it does not recover traffic from before it was enabled.
 tekmar-tn4-dashboard --serial /dev/ttyUSB0 --frame-log captures/frames.sqlite3
 ```
 
-The newest 250,000 records are kept by default; use `--frame-log-records N`
-to change retention. The archive uses [SQLite full auto-vacuum](https://www.sqlite.org/pragma.html#pragma_auto_vacuum)
+The archive keeps **256 MiB** by default, with no age or record-count cutoff.
+Set `--frame-log-mib 1024` for 1 GiB. The budget includes SQLite tables and
+indexes; leave extra disk space for the write-ahead log and shared memory.
+Recording prunes the oldest archive IDs first, including on startup if you
+lower the limit. Use `--frame-log-records N` only for an additional count cap.
+Neither limit affects read-only replay or the separate live trace ring.
+
+Diagnostics shows archive usage. MCP `archive_summary` reports the committed
+size, retained time span, IDs, gap markers and counts by capture-time verdict.
+Use `archive_frame` on `first_gap_id` or `last_gap_id` to inspect a gap. The archive
+uses [SQLite full auto-vacuum](https://www.sqlite.org/pragma.html#pragma_auto_vacuum)
 so pruning releases whole unused pages. An existing tekmarshark log without
 auto-vacuum is rebuilt once when opened for recording; allow temporary disk
 space for that rebuild. Read-only replay never converts a file.
@@ -395,7 +405,7 @@ Offline browsing and pinning never modify the source capture.
 
 For a repeatable parser test:
 
-1. Call `archive_search`; save the `archive_id`, `oldest_id` and `through_id`.
+1. Call `archive_summary`; save the `archive_id`, `oldest_id` and `through_id`.
 2. Call `archive_coverage` with `after_id = oldest_id - 1` and that fixed
    `through_id`. Follow `next_after_id` with the same filters; add the page
    counts. Inspect examples with `archive_frame`. Run an unfiltered pass as
