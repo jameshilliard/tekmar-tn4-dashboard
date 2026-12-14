@@ -361,6 +361,27 @@
           </form>
         </section>
         <section id="clients" hidden>
+          <div class="section-head">
+            <h2>Gateway clients <span id="link-client-count" class="badge"></span></h2>
+            <span class="meta">Shared UART</span>
+          </div>
+          <div class="table-scroll">
+            <table id="link-clients" class="client-table" aria-label="Gateway clients">
+              <thead>
+                <tr>
+                  <th>Application</th>
+                  <th>tekmar-tn4 version</th>
+                  <th>Session ID</th>
+                  <th>Last seen</th>
+                </tr>
+              </thead>
+              <tbody id="link-client-rows"></tbody>
+            </table>
+          </div>
+          <div class="section-head">
+            <h2>Compatibility clients</h2>
+            <span id="client-binding" class="meta"></span>
+          </div>
           <div class="overview">
             <div>
               <label>TCP listener</label
@@ -374,15 +395,11 @@
               ><strong id="client-total">0</strong>
             </div>
           </div>
-          <div class="section-head">
-            <h2>Connected clients</h2>
-            <span id="client-binding" class="meta"></span>
-          </div>
           <div
             class="table-scroll"
             tabindex="0"
             role="region"
-            aria-label="Connected clients"
+            aria-label="Connected compatibility clients"
           >
             <table class="client-table">
               <thead>

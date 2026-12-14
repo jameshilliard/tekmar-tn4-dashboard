@@ -85,7 +85,15 @@ and SetbackEnable are real, shared gateway settings. Native frames, custom
 methods and diagnostic packets remain available to the dashboard only.
 Entering Raw mode, losing the gateway or running an exclusive operation
 disconnects these clients; no buffered command is replayed on reconnect.
-The **Clients** tab shows the listener, active peers, directional counts,
+The **Clients** tab separates gateway sessions from compatibility connections.
+Under **Gateway clients**, each cooperating Normal-mode application announces
+its role, tekmar-tn4 package version and a random per-connection ID. The
+gateway relays these announcements even when clients cannot see each other's
+requests. A clean departure removes the row; silent sessions expire after
+90 seconds. A missing row does not prove the link is exclusive. Use one
+updater and keep other clients off the UART during programming.
+
+**Compatibility clients** shows the listener, active peers, directional counts,
 filtered input, recent activity and the last 16 disconnects.
 Select a connection for its own bounded, directional tHA history. The
 decoder is the same one used for the gateway's tRPC trace; TCP hex records

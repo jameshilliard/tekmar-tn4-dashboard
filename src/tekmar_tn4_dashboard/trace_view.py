@@ -21,9 +21,11 @@ from tekmar_tn4 import (
     TrpcService,
 )
 from tekmar_tn4.management import BridgeMethod
+from tekmar_tn4.protocol.bridge import Announcement
 from tekmar_tn4.protocol.tn4 import DecodeAssessment, DecodeQuality, assess_observation
 from tekmar_tn4.protocol.trpc import method_spec
 
+from .presentation import client_role
 from .tn4_layout import tn4_spans
 from .wire_layout import Span, Values, group, span
 
@@ -359,6 +361,26 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
         result[0]["coverage"] = "unknown"
     if message.method_name is None and message.method_id not in BridgeMethod:
         result[1]["coverage"] = "unknown"
+    if message.method_id == BridgeMethod.CLIENT_PRESENCE:
+        body = message.extra
+        client = Announcement.decode(body)
+        if client is None or message.service not in (
+            TrpcService.UPDATE,
+            TrpcService.REPORT,
+        ):
+            result[1]["coverage"] = "unknown"
+            if body:
+                result.append(span(body, "Unrecognized client announcement", "unknown"))
+        else:
+            result.extend(
+                (
+                    span(body[:1], client.kind.name.title(), "field"),
+                    span(body[1:2], client_role(client.role), "field"),
+                    span(body[2:10], f"Session: {client.session_id:016x}", "field"),
+                    span(body[10:], f"tekmar-tn4: {client.version}", "field"),
+                )
+            )
+        return result
     if (
         message.method_id == BridgeMethod.BUILD
         and message.service is TrpcService.RESPONSE_REQUEST

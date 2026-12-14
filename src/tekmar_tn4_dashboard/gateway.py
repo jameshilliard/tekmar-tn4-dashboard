@@ -16,6 +16,8 @@ from tekmar_tn4 import (
     BridgeMode,
     BridgeStream,
     CaptureGap,
+    ClientPresence,
+    ClientRole,
     ErrorReason,
     ErrorReporting,
     ErrorSource,
@@ -41,7 +43,7 @@ from .devices import Inventory
 from .feed import Feed, Row
 from .firmware_watch import managed_gateway
 from .frame_renderer import FrameRenderer
-from .presentation import data
+from .presentation import client_role, data
 
 _LINK_CHECK_INTERVAL = 15
 _OPERATION_TIMEOUT = 300
@@ -180,7 +182,8 @@ class Gateway(FrameRenderer):
                         else:
                             normal = await stack.enter_async_context(
                                 bridge.normal(
-                                    select_mode=caps.mode != BridgeMode.NORMAL
+                                    select_mode=caps.mode != BridgeMode.NORMAL,
+                                    role=ClientRole.DASHBOARD,
                                 )
                             )
                             await self._normal(stack, normal, caps.features)
@@ -292,6 +295,25 @@ class Gateway(FrameRenderer):
                     )
         raise ConnectionError("Gateway operating status stream ended")
 
+    async def _watch_clients(self, clients: ClientPresence) -> None:
+        try:
+            async for peers in clients.updates():
+                # A u64 connection ID must not pass through a JavaScript Number.
+                self.feed.status["link_clients"] = [
+                    {
+                        "id": f"{peer.session_id:016x}",
+                        "application": client_role(peer.role),
+                        "version": peer.version,
+                        "local": peer.local,
+                        "last_seen": peer.last_seen,
+                    }
+                    for peer in sorted(peers, key=lambda p: (not p.local, p.session_id))
+                ]
+                self.feed.wake()
+        finally:
+            self.feed.status.pop("link_clients", None)
+            self.feed.wake()
+
     async def _normal(
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
     ) -> None:
@@ -325,6 +347,11 @@ class Gateway(FrameRenderer):
             )
         )
         async with asyncio.TaskGroup() as tasks:
+            link_clients = (
+                tasks.create_task(self._watch_clients(client.clients))
+                if client.clients is not None
+                else None
+            )
             operating = (
                 tasks.create_task(self._operating_updates(manager))
                 if flags & BridgeFeature.NORMAL_STATUS_CACHE
@@ -354,6 +381,8 @@ class Gateway(FrameRenderer):
                     traced=has_trace,
                 )
             finally:
+                if link_clients:
+                    link_clients.cancel()
                 if operating:
                     operating.cancel()
                 if presence:

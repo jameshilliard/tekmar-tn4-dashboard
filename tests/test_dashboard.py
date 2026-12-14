@@ -51,6 +51,22 @@ class LaunchDefaultsTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_client_announcements_have_distinct_trace_fields(self) -> None:
+        for service in (0, 2):
+            msg = TrpcPacket.from_bytes(
+                bytes([service])
+                + bytes.fromhex("1af04b54 0102 0123456789abcdef")
+                + b"0.1.0"
+            )
+            packet = msg.to_packet()
+            parts = trpc_spans(packet, msg)
+            self.assertEqual(trpc_quality(packet, msg, parts)[0], "good")
+            self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 8, 5])
+            self.assertEqual(parts[3]["label"], "tekmarshark")
+            self.assertIn("efcdab8967452301", parts[4]["label"])
+            bad = TrpcPacket.from_bytes(packet.data[:11])
+            self.assertEqual(trpc_view(bad.to_packet(), bad)[2], "partial")
+
     def test_thermostat_card_retains_independently_reported_channels(self) -> None:
         feed = Feed()
         for tick, (data, temperature, calling) in enumerate(

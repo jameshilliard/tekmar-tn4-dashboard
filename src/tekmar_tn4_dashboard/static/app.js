@@ -335,7 +335,7 @@ function render({skipMonitor = false} = {}) {
     return;
   }
   if (page === "clients") {
-    renderClients(state.clients);
+    renderClients(state.clients, online, st.link_clients);
     return;
   }
   if (page === "operations") {
@@ -1081,7 +1081,23 @@ async function peerDetails(p) {
     showResult(e.message);
   }
 }
-function renderClients(c) {
+function renderClients(c, online, clients) {
+  const peers = online ? clients : null;
+  const count = $("#link-client-count");
+  count.textContent = peers ? number(peers.length) : "–";
+  count.classList.toggle("online", Boolean(peers?.length));
+  rows(
+    $("#link-client-rows"),
+    peers ?? [],
+    !online ? "Gateway offline" : !peers
+      ? "Client presence unavailable" : "Waiting for announcements",
+    4,
+    (peer) => {
+      const app = el("strong", peer.application);
+      if (peer.local) app.append(el("span", "This dashboard", "badge online"));
+      return [app, peer.version, el("code", peer.id), stamp(peer.last_seen)];
+    },
+  );
   clientInspector.update(c);
   const live = c?.active ?? [],
     recent = c?.recent ?? [];

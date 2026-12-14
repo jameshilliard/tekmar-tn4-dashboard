@@ -422,6 +422,36 @@ label {
 #clients > .overview {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+#clients > .section-head:first-child { margin-top: 0; }
+#link-clients strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#link-clients code { font: 0.84rem var(--mono); }
+#link-clients .badge { font-size: 0.74rem; }
+@media (max-width: 640px) {
+  #clients > .overview > div { padding: 0 8px; min-width: 0; }
+  #clients > .overview strong.mode { font-size: 0.94rem; overflow-wrap: anywhere; }
+  #link-clients thead { display: none; }
+  #clients .client-table:has(td.empty) thead { display: none; }
+  #clients .client-table td.empty { white-space: normal; }
+  #link-clients tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+    padding: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  #link-clients td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  #link-clients td:nth-child(even) { text-align: right; }
+  #link-clients td:only-child { grid-column: 1 / -1; }
+  #link-clients strong { flex-wrap: wrap; gap: 4px; }
+  #link-clients td:nth-child(2) { max-width: 115px; }
+  #link-clients td:nth-child(2)::before { content: "v"; }
+  #link-clients td:nth-child(n+3) { color: var(--muted); }
+  #link-clients td:nth-child(4)::before { content: "Seen "; }
+}
 table {
   border-collapse: separate;
   border-spacing: 0;

@@ -5,6 +5,17 @@ from dataclasses import fields, is_dataclass
 from enum import Enum
 from typing import Any
 
+from tekmar_tn4 import ClientRole
+
+
+def client_role(role: int) -> str:
+    names: dict[int, str] = {
+        ClientRole.PYTHON: "Python client",
+        ClientRole.DASHBOARD: "tekmarshark",
+        ClientRole.CLI: "tekmar-tn4 CLI",
+    }
+    return names.get(role, f"Application {role}")
+
 
 def data(value: Any) -> Any:
     if isinstance(value, bytes):

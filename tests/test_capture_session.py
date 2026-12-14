@@ -11,8 +11,10 @@ from tekmar_tn4 import (
     BridgeFeature,
     BridgeMode,
     CaptureGap,
+    ClientRole,
     FirmwareInfo,
     GatewayEndpoint,
+    LinkClient,
     NullTransport,
     Packet,
     PanelState,
@@ -39,6 +41,39 @@ def application(features):
 
 
 class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clients_keep_exact_ids_and_leave_with_the_session(self):
+        gateway = Gateway(ENDPOINT)
+        changed = asyncio.Event()
+        local = LinkClient(7, ClientRole.DASHBOARD, "1.0", True, 11)
+        foreign = LinkClient(2**64 - 1, ClientRole.PYTHON, "2.0", False, 12)
+
+        async def updates():
+            yield foreign, local
+            await changed.wait()
+            yield (local,)
+            await asyncio.Future()
+
+        clients = Mock(updates=updates)
+        wake = gateway.feed.changed
+        task = asyncio.create_task(gateway._watch_clients(clients))
+        try:
+            async with asyncio.timeout(2):
+                await wake.wait()
+                first, second = gateway.feed.snapshot()["status"]["link_clients"]
+                self.assertEqual(first["application"], "tekmarshark")
+                self.assertTrue(first["local"])
+                self.assertEqual(second["id"], "ffffffffffffffff")
+                self.assertEqual(second["version"], "2.0")
+                wake = gateway.feed.changed
+                changed.set()
+                await wake.wait()
+                self.assertEqual(gateway.feed.status["link_clients"], [first])
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertNotIn("link_clients", gateway.feed.snapshot()["status"])
+
     async def test_raw_panel_read_uses_the_active_stream(self):
         gateway = Gateway(ENDPOINT, mode="raw")
         gateway.raw = Mock()
