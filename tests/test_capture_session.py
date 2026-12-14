@@ -41,6 +41,50 @@ def application(features):
 
 
 class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_active_peer_blocks_exclusive_commands_without_stopping_capture(self):
+        endpoint = GatewayEndpoint.tcp("127.0.0.1", 3001)
+        gateway = Gateway(endpoint)
+        with (
+            patch.object(GatewayEndpoint, "waiting_for_update", True),
+            patch.object(gateway, "stop") as stop,
+            patch(MODULE + ".operations.execute") as execute,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Another client"):
+                await gateway.command("update", [], True)
+            stop.assert_not_awaited()
+            execute.assert_not_awaited()
+
+    async def test_manual_update_uses_original_endpoint_and_outlives_request(self):
+        gateway = Gateway(ENDPOINT)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def installer(endpoint, **kwargs):
+            self.assertIs(endpoint, ENDPOINT)
+            started.set()
+            await release.wait()
+            return True
+
+        with (
+            patch(MODULE + "._OPERATION_TIMEOUT", 0.01),
+            patch("tekmar_tn4.cli.install_firmware", installer),
+            patch.object(gateway, "start") as resume,
+        ):
+            task = asyncio.create_task(gateway.command("update", [], True))
+            async with asyncio.timeout(2):
+                await started.wait()
+            await asyncio.sleep(0.04)
+            self.assertFalse(task.done())
+            task.cancel()
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            resume.assert_not_called()
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            resume.assert_called_once()
+
     async def test_clients_keep_exact_ids_and_leave_with_the_session(self):
         gateway = Gateway(ENDPOINT)
         changed = asyncio.Event()
@@ -188,15 +232,17 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_quiet_normal_gateway_checks_subscriptions_not_device_traffic(self):
         for changed in ("trace", "errors"):
             gateway = Gateway(ENDPOINT)
+            gateway.trace_ports = (1,)
+            sources = frozenset(gateway.error_sources)
+            gateway.error_sources = (gateway.error_sources[0],)
             manager = AsyncMock()
             gateway.diagnostics = manager.error_reporting
-            mask = sum(1 << p for p in gateway.trace_ports)
+            mask = 31  # Other listeners are monitoring additional ports.
             normal = NormalTraceState(mask, (0,) * 5)
             manager.trace_state.side_effect = [
                 normal,
                 NormalTraceState(0, (0,) * 5) if changed == "trace" else normal,
             ]
-            sources = frozenset(gateway.error_sources)
             manager.error_reporting.sources.side_effect = [sources, frozenset()]
             with (
                 patch(MODULE + "._LINK_CHECK_INTERVAL", 0),

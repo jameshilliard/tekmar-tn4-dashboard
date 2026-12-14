@@ -21,7 +21,12 @@ from tekmar_tn4 import (
     TrpcService,
 )
 from tekmar_tn4.management import BridgeMethod
-from tekmar_tn4.protocol.bridge import Announcement, UpdatePhase, UpdateSession
+from tekmar_tn4.protocol.bridge import (
+    ADD_SUBSCRIPTION,
+    Announcement,
+    UpdatePhase,
+    UpdateSession,
+)
 from tekmar_tn4.protocol.tn4 import DecodeAssessment, DecodeQuality, assess_observation
 from tekmar_tn4.protocol.trpc import method_spec
 
@@ -125,9 +130,9 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
             return [(1, "Source"), (1, "Reason")]
         if (
             service in {TrpcService.REPORT, TrpcService.RESPONSE_REQUEST}
-            and len(body) == 14
+            and len(body) == 10
         ):
-            return [(1, "Source"), (1, "Reason"), (4, "Last ms"), (8, "Count")]
+            return [(1, "Source"), (1, "Reason"), (4, "Last ms"), (4, "Count")]
         if service in {
             TrpcService.RESPONSE_REQUEST,
             TrpcService.UPDATE,
@@ -153,7 +158,7 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
                 (len(body) - 3, "Feature flags"),
             ]
         if method == BridgeMethod.NORMAL_TRACE:
-            return [(1, "Trace mask"), *((8, f"Bus {p} drops") for p in range(5))]
+            return [(1, "Trace mask"), *((4, f"Bus {p} drops") for p in range(5))]
         if method == BridgeMethod.PANEL:
             return [
                 (4, "Boot inputs"),
@@ -241,7 +246,7 @@ def trpc_quality(
         try:
             v = GatewayErrorCounter.decode(message.extra)
         except ProtocolError as err:
-            if len(message.extra) == 14:
+            if len(message.extra) == 10:
                 source, reason = message.extra[:2]
                 if source not in ErrorSource:
                     parts[2]["coverage"] = "unknown"
@@ -361,6 +366,32 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
         result[0]["coverage"] = "unknown"
     if message.method_name is None and message.method_id not in BridgeMethod:
         result[1]["coverage"] = "unknown"
+    if (
+        message.method_id in (BridgeMethod.NORMAL_TRACE, BridgeMethod.ERROR_REPORTING)
+        and message.service in (TrpcService.UPDATE, TrpcService.RESPONSE_UPDATE)
+        and len(message.extra) == 1
+    ):
+        command = message.extra[0]
+        mask = command & ~ADD_SUBSCRIPTION
+        adding = bool(command & ADD_SUBSCRIPTION)
+        errors = message.method_id == BridgeMethod.ERROR_REPORTING
+        names = [f"Bus {port}" for port in range(5)]
+        if errors:
+            names.append("Gateway")
+        if mask >> len(names) or (adding and not mask):
+            result.append(span(message.extra, "Invalid selection", "unknown"))
+        else:
+            selected = ", ".join(
+                name for i, name in enumerate(names) if mask & (1 << i)
+            )
+            result.append(
+                span(
+                    message.extra,
+                    f"{'Add' if adding else 'Set'}: {selected or 'Off'}",
+                    "field",
+                )
+            )
+        return result
     if message.method_id == BridgeMethod.UPDATE_SESSION:
         body = message.extra
         notice = UpdateSession.decode(body)

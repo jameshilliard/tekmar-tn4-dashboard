@@ -51,6 +51,19 @@ class LaunchDefaultsTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_shared_diagnostic_masks_and_counters(self):
+        for data, label in (
+            ("00 0bf04b54 81", "Add: Bus 0"),
+            ("03 0cf04b54 a2", "Add: Bus 1, Gateway"),
+            ("03 0bf04b54 00", "Set: Off"),
+            ("04 0bf04b54 03 " + "00" * 20, "Bus 4 drops: 0"),
+            ("04 0cf04b54 0102 01000000 02000000", "Count: 2"),
+        ):
+            msg = TrpcPacket.from_bytes(bytes.fromhex(data))
+            parts = trpc_spans(msg.to_packet(), msg)
+            self.assertEqual(parts[-1]["label"], label)
+            self.assertEqual(trpc_quality(msg.to_packet(), msg, parts)[0], "good")
+
     def test_update_trace_separates_owner_and_phase(self) -> None:
         for service, phase, label in (
             (0, 1, "Acquire"),

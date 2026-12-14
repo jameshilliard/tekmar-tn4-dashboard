@@ -100,6 +100,11 @@ over an abandoned ROM session. The tRPC trace identifies grants, busy replies
 and completion by update ID. Older gateways and manual ROM entry require
 exclusive access to the UART.
 
+While another updater owns the UART, the dashboard refuses exclusive
+operations. A manual install keeps the connection until programming finishes
+even if the browser disconnects. Individual ROM exchanges still have
+timeouts, but there is no five-minute limit on the transfer.
+
 **Compatibility clients** shows the listener, active peers, directional counts,
 filtered input, recent activity and the last 16 disconnects.
 Select a connection for its own bounded, directional tHA history. The
@@ -124,6 +129,9 @@ The dashboard checks the gateway's capture configuration every 15 seconds.
 If a gateway restarts without disconnecting its serial adapter, the dashboard
 reconnects and restores its selected trace and error subscriptions. These
 checks read the gateway itself; an idle field bus does not trigger a reconnect.
+On a shared TCP connection the dashboard adds its requested sources to the
+gateway's existing selection. Extra sources from other clients do not trigger
+a reconnect. Disconnecting leaves the shared subscriptions in place.
 
 **Diagnostics > Shared device SRAM** shows how much space remains for
 inventory, device presence, route counters, configuration blocks and

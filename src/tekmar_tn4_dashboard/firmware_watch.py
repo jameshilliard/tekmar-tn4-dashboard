@@ -1,8 +1,9 @@
 """Provision and verify before the dashboard takes ownership of a gateway."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from typing import Any
 
 from tekmar_tn4 import (
     BridgeClient,
@@ -39,6 +40,25 @@ async def stock_at_factory_speed(endpoint: GatewayEndpoint) -> GatewayEndpoint |
     return None
 
 
+async def finish_programming[T](
+    endpoint: GatewayEndpoint, operation: Coroutine[Any, Any, T]
+) -> T:
+    """Keep the UART until the installer finishes, even if its caller leaves."""
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A follower only listens. A programmer must finish before capture
+        # can reopen the link. The installer bounds each ROM exchange.
+        if endpoint.waiting_for_update:
+            task.cancel()
+        cleanup = asyncio.gather(task, return_exceptions=True)
+        while not cleanup.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(cleanup)
+        raise
+
+
 @asynccontextmanager
 async def managed_gateway(
     endpoint: GatewayEndpoint, allow_stock: bool, notify: Callable[[str, str], None]
@@ -52,15 +72,8 @@ async def managed_gateway(
     stock_endpoint = endpoint
     async with AsyncExitStack() as stack:
         try:
-            task = asyncio.create_task(install_firmware(endpoint))
             try:
-                updated = await asyncio.shield(task)
-            except asyncio.CancelledError:
-                # Do not hand the serial line to another operation halfway through flash.
-                if endpoint.waiting_for_update:
-                    task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-                raise
+                updated = await finish_programming(endpoint, install_firmware(endpoint))
             except PeerFirmwareError:
                 peer = True
                 updated = False

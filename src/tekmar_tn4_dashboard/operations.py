@@ -202,10 +202,13 @@ def display_result(output: str) -> object:
 
 
 async def execute(
-    args: argparse.Namespace, *, normal_client: TekmarTn4Client | None = None
+    args: argparse.Namespace,
+    *,
+    normal_client: TekmarTn4Client | None = None,
+    endpoint: GatewayEndpoint | None = None,
 ) -> object:
     out = Output()
-    code = await run(args, stdout=out, normal_client=normal_client)
+    code = await run(args, stdout=out, normal_client=normal_client, endpoint=endpoint)
     if code:
         raise RuntimeError(f"Client operation returned {code}: {out.getvalue()}")
     return display_result(out.getvalue().strip())

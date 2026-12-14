@@ -41,7 +41,7 @@ from .compat import Compatibility
 from .device_blocks import refresh_blocks
 from .devices import Inventory
 from .feed import Feed, Row
-from .firmware_watch import managed_gateway
+from .firmware_watch import finish_programming, managed_gateway
 from .frame_renderer import FrameRenderer
 from .presentation import client_role, data
 
@@ -234,13 +234,14 @@ class Gateway(FrameRenderer):
             if expected_mode == BridgeMode.NORMAL and traced:
                 # trace_state also verifies that the gateway is still in Normal mode.
                 state = await manager.trace_state()
-                matches = state.port_mask == sum(1 << p for p in self.trace_ports)
+                requested = sum(1 << p for p in self.trace_ports)
+                matches = state.port_mask & requested == requested
             else:
                 caps = await manager.capabilities()
                 matches = caps is not None and caps.mode == expected_mode
             if matches and self.errors and self.diagnostics is not None:
-                matches = await self.diagnostics.sources() == frozenset(
-                    self.error_sources
+                matches = (
+                    frozenset(self.error_sources) <= await self.diagnostics.sources()
                 )
             if not matches:
                 reason = "Gateway capture configuration changed; reconnecting"
@@ -510,6 +511,8 @@ class Gateway(FrameRenderer):
         parsed = operations.arguments(self.endpoint, self.vendor, name, args, apply)
         if name in operations.LOCAL:
             return await operations.execute(parsed)
+        if self.endpoint.waiting_for_update:
+            raise RuntimeError("Another client is updating the gateway")
         if self.lock.locked():
             raise RuntimeError("Another operation is in progress")
         async with self.lock:
@@ -528,11 +531,20 @@ class Gateway(FrameRenderer):
                 "Capture paused for operation", connection="busy", operation=name
             )
             try:
+                if self.endpoint.waiting_for_update:
+                    raise RuntimeError("Another client is updating the gateway")
                 with observe_bridge_packets(
                     lambda p, tx, literal: self._wire(p, tx, literal_header=literal)
                 ):
+                    if name == "update":
+                        return await finish_programming(
+                            self.endpoint,
+                            operations.execute(parsed, endpoint=self.endpoint),
+                        )
                     async with asyncio.timeout(_OPERATION_TIMEOUT):
-                        return await operations.execute(parsed)
+                        return await operations.execute(
+                            parsed, endpoint=None if self.vendor else self.endpoint
+                        )
             finally:
                 self.feed.state(
                     "Resuming capture", connection="connecting", operation=None
