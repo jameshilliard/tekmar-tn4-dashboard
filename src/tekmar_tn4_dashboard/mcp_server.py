@@ -57,9 +57,18 @@ _DEVICE_SUMMARY = (
 )
 _DEVICE_SECTIONS = {
     "identity": ("identity",),
-    "readings": ("values", "climate", "water", "snowmelt", "setpoint", "io"),
+    "readings": (
+        "values",
+        "cached_state",
+        "climate",
+        "heat_stage1_active",
+        "water",
+        "snowmelt",
+        "setpoint",
+        "io",
+    ),
     "configuration": ("settings", "blocks", "plant", "schedule", "setback_events"),
-    "diagnostics": ("fault", "line"),
+    "diagnostics": ("fault", "line", "group_reports"),
 }
 _MAX_REQUESTS = 8
 _REQUEST_SECONDS = 15
@@ -387,7 +396,9 @@ def diagnostics_server(
         """List cached devices and native sources without running discovery.
 
         Inventory and native sources have separate keys; a source alone is not a
-        confirmed device identity. Page with next_after_key using the same filter.
+        confirmed device identity. Count zero and last null can indicate a retained
+        identity before the first live frame. Page with next_after_key using the
+        same filter.
         """
         after = after_key.upper() if after_key else ""
         page = heapq.nsmallest(
@@ -430,6 +441,10 @@ def diagnostics_server(
         """Inspect cached state for a device key; no gateway or device reads are issued.
 
         Readings and configuration page the report/block map with next_after_report.
+        For tN4 readings, cached_state marks derived MCU state. Values lists only
+        reports captured this session. Use operating_status for sample ages and
+        uncertainty, and diagnostics for group reports. heat_stage1_active is
+        output feedback, not a demand indication.
         """
         row = None
         if key.lower().startswith("tha:"):

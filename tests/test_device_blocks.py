@@ -9,16 +9,19 @@ from tekmar_tn4 import (
     CachedBlock,
     CachedStatus,
     CacheRemoval,
+    CaptureGap,
     DeviceIdentityMismatchError,
     FailureReason,
     NativeBlockBatch,
     PresenceSnapshot,
     PresenceStats,
     RejectReason,
+    StatusSnapshot,
     Tn4Address,
     Tn4BlockQuery,
     Tn4Frame,
     Tn4Message,
+    Tn4Path,
     TxResult,
     TxStatus,
 )
@@ -38,6 +41,63 @@ def frame(payload: str, tick: int = 1) -> Tn4Frame:
 
 
 class InspectorTests(unittest.IsolatedAsyncioTestCase):
+    def test_reconnect_rebuilds_climate_without_capture_or_edit_authority(self) -> None:
+        feed = Feed()
+        path = Tn4Path(1, 0x23, 5)
+        identity = BlockCache.decode_delta(
+            bytes.fromhex("01 0100 03000000 01 23 05 00003f c1a201 d20405")
+        )
+        units = BlockCache.decode_delta(
+            bytes.fromhex("01 0200 03000000 01 23 05 140002 000100000000")
+        )
+        assert isinstance(identity, CachedBlock) and isinstance(units, CachedBlock)
+        message = Tn4Message(0x36F, path.address, bytes.fromhex("01032a 1806 00 0000"))
+        air = CachedStatus(9, 3, 20, False, path, message)
+        feed.status_update(StatusSnapshot(3, 25, (air,)))
+        self.assertFalse(feed.peers)
+        feed.cache_update(BlockCacheSnapshot(3, (units, identity)))
+        peer = feed.tn4_peer(self.key)
+        assert peer
+        self.assertEqual((peer.model, peer.display_unit), ("532", "C"))
+        self.assertEqual((peer.count, peer.last, peer.temperature_f), (0, None, 71.0))
+        self.assertTrue(peer.calling)
+        self.assertTrue(feed.peer_details(peer)["cached_state"])
+        self.assertFalse(feed.events or peer.blocks or inspect_settings(peer))
+        self.assertFalse(feed.tn4_state.paths)
+        feed.observe(frame("00003f c1a201 d20405"))
+        self.assertEqual(peer.count, 1)
+        self.assertTrue(peer.calling)
+        feed.gap(CaptureGap(1))
+        fresh = feed.tn4_peer(self.key)
+        assert fresh
+        self.assertNotEqual(peer.owner, fresh.owner)
+        self.assertEqual(fresh.temperature_f, 71)
+        self.assertFalse(fresh.blocks)
+        feed.status_update(CacheRemoval(9, 4))
+        self.assertIsNone(fresh.temperature_f)
+        self.assertIsNone(fresh.calling)
+        feed.cache_update(BlockCacheSnapshot(4, ()))
+        self.assertNotIn(self.key, feed.peers)
+
+    def test_replacement_does_not_inherit_cached_readings(self) -> None:
+        feed = Feed()
+        identity = BlockCache.decode_delta(
+            bytes.fromhex("01 0100 03000000 01 23 05 00003f c1a201 d20405")
+        )
+        assert isinstance(identity, CachedBlock)
+        feed.cache_update(identity)
+        old = feed.tn4_peer(self.key)
+        assert old
+        heat = Tn4Message(0x36F, old.path.address, bytes.fromhex("01032a 1806 00 0000"))
+        feed.status_update(CachedStatus(3, 1, 25, False, old.path, heat))
+        feed.observe(frame("00003f 499d01 ca04 02"))
+        new = feed.tn4_peer(self.key)
+        assert new
+        self.assertNotEqual(new.owner, old.owner)
+        self.assertEqual(new.model, "654")
+        self.assertFalse(feed.operating or new.cached_blocks)
+        self.assertIsNone(new.temperature_f)
+
     def test_retired_slots_are_independent_of_peer_and_capture_history(self) -> None:
         feed = self.feed
         peer = feed.tn4_peer(self.key)

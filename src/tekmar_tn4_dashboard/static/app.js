@@ -1075,7 +1075,9 @@ async function peerDetails(p) {
         air_temperature:
           p.temperature_f == null ? null : temperatureText(p.temperature_f, p.display_unit),
         calling: p.calling,
-        last_observation: stamp(p.last),
+        heat_stage_1: record.heat_stage1_active == null ? null : record.heat_stage1_active ? "On" : "Off",
+        state_source: record.cached_state ? "MCU cache" : "Live traffic",
+        last_observation: p.last == null ? "No live frames" : stamp(p.last),
         frames: p.count,
       }),
       actions,

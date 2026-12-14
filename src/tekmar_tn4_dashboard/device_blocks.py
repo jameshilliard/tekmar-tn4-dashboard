@@ -237,7 +237,7 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
     if peer is None or not peer.path.node:
         raise ValueError("Select an observed, addressable tN4 device")
     path = peer.path
-    expected = feed.tn4_state.identity(path)
+    expected = peer.identity
     plan = _plan(feed, peer, expected)
     progress: Row = {
         "key": key,

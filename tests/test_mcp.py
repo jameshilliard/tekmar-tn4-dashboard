@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 import aiosqlite
 from fastapi.testclient import TestClient
 from tekmar_tn4 import (
+    BlockCache,
+    CachedBlock,
     CachedStatus,
     CaptureGap,
     GatewayEndpoint,
@@ -255,6 +257,27 @@ class McpHttpTests(unittest.TestCase):
         self.assertNotIn("0:01:02", feed.peers)
         feed.status_update(StatusSnapshot(3, 81, ()))
         self.assertEqual(self.tool(client, "operating_status")["rows"], [])
+
+    def test_device_readings_distinguish_restored_output_from_capture(self) -> None:
+        client, gateway = self.server()
+        root = BlockCache.decode_delta(
+            bytes.fromhex("01 0300 01000000 00 01 02 00003f c1a201 d20405")
+        )
+        assert isinstance(root, CachedBlock)
+        relay = StatusCache.decode_delta(
+            bytes.fromhex(
+                "01 0400 07000000 41000000 02 00 01 02 f201 01020001 0100 06 773100000000"
+            )
+        )
+        assert isinstance(relay, CachedStatus)
+        gateway.feed.cache_update(root)
+        gateway.feed.status_update(relay)
+        state = self.tool(client, "device_state", key="0:01:02", section="readings")
+        self.assertEqual(state["device"]["count"], 0)
+        self.assertIsNone(state["device"]["last"])
+        self.assertEqual(state["data"]["values"], {})
+        self.assertTrue(state["data"]["cached_state"])
+        self.assertTrue(state["data"]["heat_stage1_active"])
 
     def test_visible_samples_follow_returns_without_crossing_route_owners(self) -> None:
         client, gateway = self.server()

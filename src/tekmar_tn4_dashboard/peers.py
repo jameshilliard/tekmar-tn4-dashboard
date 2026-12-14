@@ -143,6 +143,8 @@ class Tn4Peer(SeenPeer):
         self.temperature_f = next(
             (t for ch in channels if (t := ch.reading.temperature_f) is not None), None
         )
+        if self.temperature_f is None and (climate := state.climate(self.path)):
+            self.temperature_f = climate.room_temperature_f
         self.calling = any(ch.reading.calling for ch in channels) if channels else None
 
     def summary(self) -> PeerSummary:
@@ -169,6 +171,9 @@ class Tn4Peer(SeenPeer):
     def details(self, state: Tn4State) -> dict[str, Any]:
         path = self.path
         row: dict[str, Any] = dict(self.summary())
+        climate = state.climate(path)
+        if climate is not None:
+            row["heat_stage1_active"] = climate.heat_stage1_active
         if self.block_version is None:
             del row["block_version"]
         if self.block_keys:
@@ -186,7 +191,11 @@ class Tn4Peer(SeenPeer):
             "updated_seq": self.updated_seq,
             "values": {f"0x{k:03X}": m.decoded for k, m in self.reports.items()},
             "identity": data(self.identity),
-            "climate": data(state.climate(path)),
+            "climate": data(climate),
+            "group_reports": [
+                {"message_id": frame.message_id, "fields": frame.decoded}
+                for frame in state.group_reports_for(path)
+            ],
             "snowmelt": data(state.snowmelt(path)),
             "fault": data(state.fault_report(path)),
             "line": data(state.line_reports_for(path)),

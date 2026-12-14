@@ -125,6 +125,13 @@ When an address moves or identifies as a different device, its previous
 settings and register values are removed from the current peer details.
 Earlier frames remain available in trace history.
 
+On reconnect the dashboard rebuilds identified devices from the gateway's
+block and operating directories. A device can have readings before its
+first live frame. This adds no traffic or last-seen time. In peer details,
+`cached_state` identifies this view; the trace and received message counts
+remain session-local. Suspect samples stay visible in diagnostics but do not
+supply current readings. Settings still require matching live reports.
+
 The dashboard checks the gateway's capture configuration every 15 seconds.
 If a gateway restarts without disconnecting its serial adapter, the dashboard
 reconnects and restores its selected trace and error subscriptions. These
