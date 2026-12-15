@@ -57,8 +57,18 @@ def _sources(feed: Feed, ports: set[int]) -> tuple[str, list[Source]]:
         # Only the MCU knows which copies belong to a shared route. Never
         # infer an alias from equal models, tHA addresses or frame contents.
         return "presence", [
-            _source(feed, d.path, sorted((d.ports & ports) - {d.path.port}))
-            for row in feed.presence.rows.values()
+            _source(
+                feed,
+                d.path,
+                sorted(
+                    port
+                    for port in d.ports & ports
+                    if port != d.path.port
+                    and feed.primary_key(tn4_key(port, d.path.subnet, d.path.node))
+                    == home
+                ),
+            )
+            for home, row in feed.presence.rows.items()
             if (d := row.device).path.port in ports and d.path.node
         ]
     paths = [
@@ -169,6 +179,11 @@ def wiring_map(feed: Feed) -> Row:
             for port in sorted(ports)
         ],
         "sources": sources,
+        "receive_aliases": {
+            key: home
+            for key, home in feed.presence.routes.items()
+            if basis == "presence" and key != home
+        },
         "inferred_controllers": (
             _controllers(feed, sources, ports) if basis == "presence" else []
         ),

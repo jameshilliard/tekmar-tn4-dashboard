@@ -148,6 +148,10 @@ def diagnostics_server(
         presence.evicted_rows counts reclaimed blocks, cache_evictions whole
         devices. Capacity eviction alone does not establish a disconnect.
         alias_groups counts endpoints with confirmed alternate paths, not devices.
+        subscriptions.active and required are the MCU's enabled streams and
+        union of client claims. link_clients lists recent announcements with
+        each session's wants; trace_mask and error_mask use bit n for bus n,
+        and bit 5 for gateway errors. A missing announcement is not a release.
         Compare recent read-discovered slot differences by block, route and
         gateway_ms with traces; differences are not proof of silent setting edits.
         This tool reads dashboard memory and sends no gateway or field-bus requests.
@@ -173,6 +177,8 @@ def diagnostics_server(
             "block_cache",
             "status_cache",
             "presence",
+            "subscriptions",
+            "link_clients",
         )
         return {
             "gateway": {k: feed.status[k] for k in keys if k in feed.status},
@@ -402,6 +408,20 @@ def diagnostics_server(
             )
         return result
 
+    def device_summary(row: Row, plan: Row) -> Row:
+        result = {k: row[k] for k in _DEVICE_SUMMARY if k in row}
+        key = row["key"]
+        home = feed.primary_key(key)
+        if home != key:
+            result["receive_only_for"] = home
+        for pair in plan["inferred_controllers"]:
+            if home in pair:
+                result["controller_paths"] = pair
+                if peer := feed.tn4_peer(home):
+                    result["master_loop"] = peer.master_loop
+                break
+        return result
+
     def records() -> Iterator[Row]:
         yield from feed.inventory.values()
         for peer in feed.peers.values():
@@ -416,21 +436,32 @@ def diagnostics_server(
         port: Port | None = None,
         after_key: DeviceKey | None = None,
         limit: PageSize = 20,
+        include_rx_paths: Annotated[
+            bool,
+            Field(
+                description="Include alternate receive-only copies of confirmed primary routes."
+            ),
+        ] = False,
     ) -> Row:
         """List cached devices and native sources without running discovery.
 
         Inventory and native sources have separate keys; a source alone is not a
         confirmed device identity. Count zero and last null can indicate a retained
         identity before the first live frame. Page with next_after_key using the
-        same filter.
+        same filter. Confirmed alternate receive paths are hidden unless
+        include_rx_paths is true; receive_only_for names their primary key.
+        controller_paths groups inferred loops of one enclosure. Use each
+        loop's own key for its independent readings and configuration.
         """
         after = after_key.upper() if after_key else ""
+        plan = wiring_map(feed)
         page = heapq.nsmallest(
             limit + 1,
             (
                 row
                 for row in records()
                 if (port is None or port == row.get("port"))
+                and (include_rx_paths or feed.primary_key(row["key"]) == row["key"])
                 and row["key"].upper() > after
             ),
             key=lambda row: row["key"].upper(),
@@ -438,9 +469,7 @@ def diagnostics_server(
         more = len(page) > limit
         return {
             "next_after_key": page[limit - 1]["key"] if more else None,
-            "devices": [
-                {k: row[k] for k in _DEVICE_SUMMARY if k in row} for row in page[:limit]
-            ],
+            "devices": [device_summary(row, plan) for row in page[:limit]],
         }
 
     @mcp.tool(title="Inspect one device's cached state", annotations=_READ_ONLY)
@@ -469,6 +498,9 @@ def diagnostics_server(
         reports captured this session. Use operating_status for sample ages and
         uncertainty, and diagnostics for group reports. heat_stage1_active is
         output feedback, not a demand indication.
+        This always inspects the exact key, including a receive-only path.
+        Follow receive_only_for for the primary or controller_paths for the
+        other loops. Reports and settings are never joined between loops.
         """
         row = None
         if key.lower().startswith("tha:"):
@@ -493,7 +525,7 @@ def diagnostics_server(
             detail[report_key] = {k: reports[k] for k in page[:limit]}
         return {
             "found": True,
-            "device": {k: row[k] for k in _DEVICE_SUMMARY if k in row},
+            "device": device_summary(row, wiring_map(feed)),
             "section": section,
             "data": detail,
             "next_after_report": cursor,

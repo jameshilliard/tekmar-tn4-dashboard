@@ -362,7 +362,7 @@ function render({skipMonitor = false} = {}) {
     return;
   }
   if (page === "clients") {
-    renderClients(state.clients, online, st.link_clients);
+    renderClients(state.clients, online, st.link_clients, st.subscriptions);
     return;
   }
   if (page === "operations") {
@@ -489,6 +489,7 @@ function showCards(peers, search) {
       d.temperature_f,
       d.display_unit,
       d.routes?.map((p) => p.key),
+      d.selected?.key,
       summary,
     ]);
     const old = deviceViews.get(d.key);
@@ -535,14 +536,13 @@ function showCards(peers, search) {
   const additional = additionalDeviceKeys(paths, shown.peers);
   for (const p of groupControlPaths(
     peers.filter((row) => additional.has(row.key)),
+    shown.wiring,
   )) {
-    if (p.routes) {
-      append(p, [], () => controlPaths(p));
-    } else {
-      append(p, thermostatSummary({}, p), () =>
-        peerDetails(shown.peers.find((row) => row.key === p.key) || p),
-      );
-    }
+    const key = p.selected?.key ?? p.key;
+    append(p, p.routes ? [] : thermostatSummary({}, p), () => {
+      const peer = state.peers.find(row => row.key === key);
+      if (peer) peerDetails(peer);
+    });
   }
   for (const [key, view] of deviceViews)
     if (!present.has(key)) {
@@ -550,32 +550,27 @@ function showCards(peers, search) {
       deviceViews.delete(key);
     }
 }
-function controlPaths(group) {
-  const table = el("table"),
-    header = table.createTHead().insertRow();
-  for (const title of ["Gateway port", "Subnet", "Node", "Software", "Frames"]) {
-    const th = el("th", title);
-    th.scope = "col";
-    header.append(th);
+function loopSelector(peer) {
+  const pair = state.wiring?.inferred_controllers.find(keys => keys.includes(peer.key));
+  const primary = state.wiring?.receive_aliases?.[peer.key];
+  if (primary) {
+    const route = state.peers.find(p => p.key === primary);
+    return route ? [btn("Receive copy · Open primary bus " + route.port, () => peerDetails(route))] : [];
   }
-  const keys = new Set(group.routes.map((p) => p.key));
-  const routes = shown.peers
-    .filter(
-      (p) =>
-        keys.has(p.key) && p.model === group.model && p.family === group.family,
-    )
-    .sort((a, b) => a.port - b.port || a.subnet - b.subnet || a.node - b.node);
-  rows(
-    table.createTBody(),
-    routes,
-    "No matching network paths",
-    5,
-    (p) => [p.port, hex(p.subnet), hex(p.node), p.software_version || "—", number(p.count)],
-    peerDetails,
-  );
-  openDetail("tekmar " + group.model + " · Network paths", [deviceSections([
-    ["Configuration", [el("h3", "Settings"), el("p", "Select a physical route to view its settings.", "meta"), table]],
-  ])]);
+  if (!pair) return [];
+  const bar = el("div", null, "segments loop-selector");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Controller loop");
+  for (const source of state.wiring.sources.filter(s => pair.includes(s.key))) {
+    const button = btn(source.master_loop, () => {
+      const next = state.peers.find(p => p.key === source.key);
+      if (next && next.key !== peer.key) peerDetails(next);
+    });
+    button.setAttribute("aria-pressed", String(peer.key === source.key));
+    button.append(el("small", source.expansion + " · Bus " + source.port));
+    bar.append(button);
+  }
+  return [bar];
 }
 const blockPanels = new Set();
 let openThermostat = null;
@@ -637,11 +632,22 @@ function updateBlockPanels() {
   }
   for (const p of blockPanels) {
     if (!$("#detail").open || !p.root.isConnected) blockPanels.delete(p);
-    else p.update(state.peers.find((peer) => peer.key === p.key), state.status, state.block_refresh, connected);
+    else {
+      const pair = state.wiring?.inferred_controllers.find(keys => keys.includes(p.key));
+      const other = pair && state.peers.find(row => row.key !== p.key && pair.includes(row.key));
+      p.update(state.peers.find(peer => peer.key === p.key), state.status, state.block_refresh,
+        connected, other, state.wiring?.receive_aliases?.[p.key]);
+    }
   }
   updateRefreshButtons();
 }
-$("#detail").addEventListener("close", () => { if (!$("#detail").open) updateBlockPanels(); });
+let detailRevision = 0;
+$("#detail").addEventListener("close", () => {
+  if (!$("#detail").open) {
+    detailRevision++;
+    updateBlockPanels();
+  }
+});
 function updateRefreshButtons() {
   $("#refresh-devices").disabled = busy || !connected || state.status.connection !== "online" || state.status.mode !== "normal";
   for (const p of blockPanels) p.button.disabled = busy || !p.canRefresh;
@@ -1034,6 +1040,7 @@ $("#climate").onsubmit = (e) => {
   if (d?.controls?.length) deviceDetails(d.address);
 };
 function openDetail(title, body) {
+  detailRevision++;
   $("#detail-title").textContent = title;
   $("#detail-body").replaceChildren(...body);
   if (!$("#detail").open) $("#detail").showModal();
@@ -1055,17 +1062,19 @@ function eventDetails(e) {
   openDetail(e.name, body);
 }
 async function peerDetails(p) {
+  const revision = ++detailRevision;
   try {
     const resp = await fetch("/api/peers/" + encodeURIComponent(p.key));
     if (!resp.ok) throw Error("Source is no longer on this connection");
     const record = await resp.json(),
       actions = el("div", null, "commands");
+    if (revision !== detailRevision) return;
     actions.append(traceShortcut(p.key, p.node == null ? "trpc" : "tn4"));
     const paths = inventoryPaths(state.devices, state.peers);
     const device = state.devices.find(d => d.controls?.length &&
       (d.key === p.key || paths.get(d.key)?.key === p.key));
     if (device) actions.append(btn("Open device controls", () => deviceDetails(device.address)));
-    else if (p.node != null && catalog.commands.some(c => c.name === "read-device"))
+    else if (p.node != null && !state.wiring?.receive_aliases?.[p.key] && catalog.commands.some(c => c.name === "read-device"))
       actions.append(btn("Open block reader", () => {
         $("#detail").close();
         setPage("operations");
@@ -1076,6 +1085,7 @@ async function peerDetails(p) {
     const inventory = state.devices.find(d => d.key === p.key);
     const settings = settingsSection(() => {
       if (p.node == null) return inventorySettingsRoute(inventory);
+      if (state.wiring?.receive_aliases?.[p.key]) return {reason: "Receive-only path."};
       const peer = state.peers.find(row => row.key === p.key && row.node > 0 &&
         row.port === p.port && row.subnet === p.subnet && row.node === p.node && (!p.model || row.model === p.model));
       return peer ? {peer} : {reason: "Physical route no longer observed on this connection."};
@@ -1089,7 +1099,8 @@ async function peerDetails(p) {
       ["Traffic", [trafficPanel(p)]],
     ]) : deviceSections([["Configuration", [settings.root]], ["Reported messages", [fieldDiagram(record.values || {})]]]);
     openDetail(p.model ? "tekmar " + p.model : "Network source " + p.key, [
-      fieldDiagram({
+      ...loopSelector(p),
+      fieldDiagram(Object.fromEntries(Object.entries({
         bus: p.port,
         display_address: p.address,
         model: p.model,
@@ -1102,16 +1113,39 @@ async function peerDetails(p) {
         state_source: record.cached_state ? "MCU cache" : "Live traffic",
         last_observation: p.last == null ? "No live frames" : stamp(p.last),
         frames: p.count,
-      }),
+      }).filter(([,value]) => value != null))),
       actions,
       full,
     ]);
   } catch (e) {
-    showResult(e.message);
+    if (revision === detailRevision) showResult(e.message);
   }
 }
-function renderClients(c, online, clients) {
+function streamLabels(streams) {
+  const list = el("div", null, "stream-labels");
+  if (!streams) return list;
+  const labels = [];
+  for (const [key, text] of Object.entries({
+    reporting: "Reports", setbacks: "Setbacks", block_cache: "Blocks",
+    status_cache: "Status", presence: "Devices",
+  })) if (streams[key]) labels.push(text);
+  for (const [name, mask] of [["Trace", streams.trace_mask], ["Errors", streams.error_mask]]) {
+    const ports = [0, 1, 2, 3, 4].filter(i => mask & (1 << i));
+    if (mask & 32) ports.push("GW");
+    if (ports.length) labels.push(name + " · " + ports.join(", "));
+  }
+  if (!labels.length) list.append(el("span", "None", "meta"));
+  else for (const label of labels) list.append(el("span", label));
+  return list;
+}
+function renderClients(c, online, clients, subscriptions) {
   const peers = online ? clients : null;
+  const streams = $("#gateway-streams");
+  streams.hidden = !online || !subscriptions;
+  if (!streams.hidden) streams.replaceChildren(
+    el("strong", "MCU enabled"), streamLabels(subscriptions.active),
+    el("strong", "Clients require"), streamLabels(subscriptions.required),
+  );
   const count = $("#link-client-count");
   count.textContent = peers ? number(peers.length) : "–";
   count.classList.toggle("online", Boolean(peers?.length));
@@ -1120,11 +1154,11 @@ function renderClients(c, online, clients) {
     peers ?? [],
     !online ? "Gateway offline" : !peers
       ? "Client presence unavailable" : "Waiting for announcements",
-    4,
+    5,
     (peer) => {
       const app = el("strong", peer.application);
       if (peer.local) app.append(el("span", "This dashboard", "badge online"));
-      return [app, peer.version, el("code", peer.id), stamp(peer.last_seen)];
+      return [app, peer.version, el("code", peer.id), stamp(peer.last_seen), streamLabels(peer.wants)];
     },
   );
   clientInspector.update(c);

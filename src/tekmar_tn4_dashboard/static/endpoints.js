@@ -48,31 +48,25 @@ export function additionalDeviceKeys(paths, peers) {
   );
 }
 
-export function groupControlPaths(peers) {
-  const entries = [],
-    models = new Map();
+export function groupControlPaths(peers, wiring) {
+  const entries = [], seen = new Set();
   for (const p of peers) {
-    if (p.family !== "reset_control" || !p.model || p.node == null) {
+    if (wiring?.receive_aliases?.[p.key] || seen.has(p.key)) continue;
+    const pair = wiring?.inferred_controllers.find(keys => keys.includes(p.key));
+    if (!pair) {
       entries.push(p);
       continue;
     }
-    let group = models.get(p.model);
-    if (!group) {
-      group = {
-        key: "paths:reset_control:" + p.model,
-        family: p.family,
-        model: p.model,
-        routes: [],
-      };
-      models.set(p.model, group);
-      entries.push(group);
-    }
-    group.routes.push(p);
-  }
-  for (const group of models.values()) {
-    const version = group.routes[0].software_version;
-    if (version && group.routes.every((route) => route.software_version === version))
-      group.software_version = version;
+    const routes = wiring.sources.filter(source => pair.includes(source.key));
+    pair.forEach(key => seen.add(key));
+    entries.push({
+      key: "controller:" + pair.join("/"),
+      family: p.family,
+      model: p.model,
+      software_version: p.software_version,
+      selected: p,
+      routes,
+    });
   }
   return entries;
 }

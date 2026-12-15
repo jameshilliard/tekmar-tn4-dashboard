@@ -41,12 +41,21 @@ class PresenceView:
             devices = (update.device,)
             seconds = update.uptime_seconds
             change = update.change.name.lower()
+        rebuild = False
         for device in devices:
             path = device.path
             home = tn4_key(path.port, path.subnet, path.node)
+            previous = self.rows.get(home)
+            rebuild |= previous is None or previous.device.ports != device.ports
             self.rows[home] = Heard(device, now - device.age_at(seconds), change)
-            for port in device.ports:
-                self.routes[tn4_key(port, path.subnet, path.node)] = home
+        if rebuild:
+            # A delta can withdraw an alternate port or promote it to a new
+            # primary. Do not leave a stale alias or let a copy hide a primary.
+            self.routes = {key: key for key in self.rows}
+            for home, row in self.rows.items():
+                path = row.device.path
+                for port in row.device.ports:
+                    self.routes.setdefault(tn4_key(port, path.subnet, path.node), home)
 
     def heard(self, key: str, now: float) -> None:
         if home := self.routes.get(key):

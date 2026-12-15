@@ -92,6 +92,14 @@ gateway relays these announcements even when clients cannot see each other's
 requests. A clean departure removes the row; silent sessions expire after
 90 seconds. A missing row does not prove the link is exclusive.
 
+**MCU enabled** shows which Normal streams are actually on. **Clients
+require** is the gateway's union of unexpired requests; the table shows
+each participating session's requests. Numbers after Trace and Errors
+are bus numbers; GW means gateway errors. A request protects a stream
+against conflicting stops, but does not start it or turn it off on
+release. The passive MCP `network_status` exposes the latest snapshot
+and roster without sending a request.
+
 Use one designated updater. On a coordinated firmware handoff, tekmarshark
 stops sending and waits for the updater's verified completion or five full
 minutes without ISP traffic. Every fragment of an ISP reply extends the wait.
@@ -135,6 +143,14 @@ one inferred housing when matching 402 masters announce the same unopposed
 boiler and mixing loops and both are received on each other's primary bus.
 Each port still opens its own address. Hover for the gateway terminal
 numbers. Extra RX paths appear on the socket, not as additional cables.
+
+Monitor uses the same evidence for a single controller card. Select
+**Boiler** or **Mix 1** to inspect that loop's own reports and settings.
+Block labels compare the exact reported payload at the same block and
+instance on the other loop. Equal bytes are not proof of a shared setting.
+Confirmed receive-only copies remain in the trace and source list, not
+as controls. MCP `list_devices` returns the primary loops separately with
+`controller_paths`; use `include_rx_paths` to include alternate sources.
 
 This is a passive network schematic, not an installation drawing. Tap order
 and colors are diagram conventions. No mapped paths does not mean disconnected.

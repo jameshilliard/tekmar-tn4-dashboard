@@ -230,6 +230,14 @@ class Gateway(FrameRenderer):
     async def _watch_capture(self, manager: BridgeManagement, *, traced: bool) -> None:
         expected_mode = BridgeMode.RAW if self.mode == "raw" else BridgeMode.NORMAL
         while True:
+            if (
+                expected_mode == BridgeMode.NORMAL
+                and "subscription_claims" in self.feed.status.get("features", ())
+            ):
+                current = data(await manager.subscriptions())
+                if current != self.feed.status.get("subscriptions"):
+                    self.feed.status["subscriptions"] = current
+                    self.feed.wake()
             await asyncio.sleep(_LINK_CHECK_INTERVAL)
             if expected_mode == BridgeMode.NORMAL and traced:
                 # trace_state also verifies that the gateway is still in Normal mode.
@@ -307,12 +315,14 @@ class Gateway(FrameRenderer):
                         "version": peer.version,
                         "local": peer.local,
                         "last_seen": peer.last_seen,
+                        "wants": data(peer.wants),
                     }
                     for peer in sorted(peers, key=lambda p: (not p.local, p.session_id))
                 ]
                 self.feed.wake()
         finally:
             self.feed.status.pop("link_clients", None)
+            self.feed.status.pop("subscriptions", None)
             self.feed.wake()
 
     async def _normal(

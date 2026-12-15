@@ -91,17 +91,29 @@ class FeedTests(unittest.TestCase):
         for service in (0, 2):
             msg = TrpcPacket.from_bytes(
                 bytes([service])
-                + bytes.fromhex("1af04b54 0102 0123456789abcdef")
+                + bytes.fromhex("1af04b54 0102 0123456789abcdef 0e0320")
                 + b"0.1.0"
             )
             packet = msg.to_packet()
             parts = trpc_spans(packet, msg)
             self.assertEqual(trpc_quality(packet, msg, parts)[0], "good")
-            self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 8, 5])
+            self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 8, 1, 1, 1, 5])
+            self.assertIn("Blocks", parts[5]["label"])
+            self.assertIn("Bus 1", parts[6]["label"])
+            self.assertIn("Gateway", parts[7]["label"])
+            self.assertIn("0.1.0", parts[8]["label"])
             self.assertEqual(parts[3]["label"], "tekmarshark")
             self.assertIn("efcdab8967452301", parts[4]["label"])
             bad = TrpcPacket.from_bytes(packet.data[:11])
             self.assertEqual(trpc_view(bad.to_packet(), bad)[2], "partial")
+
+    def test_subscription_snapshot_distinguishes_enabled_and_claimed(self) -> None:
+        msg = TrpcPacket.from_bytes(bytes.fromhex("04 1cf04b54 1f1f3f 060120"))
+        parts = trpc_spans(msg.to_packet(), msg)
+        self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 1, 1, 1, 1])
+        self.assertIn("Enabled", parts[2]["label"])
+        self.assertEqual(parts[5]["label"], "Required: Blocks, Status")
+        self.assertEqual(parts[7]["label"], "Required Errors: Gateway")
 
     def test_thermostat_card_retains_independently_reported_channels(self) -> None:
         feed = Feed()

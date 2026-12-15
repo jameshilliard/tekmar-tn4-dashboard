@@ -28,7 +28,7 @@ export class BlockList {
         const head = make("div", "block-label"), body = make("div", "block-body");
         head.append(make("h4", "", id));
         if (block.title) head.append(make("span", "block-title", block.title));
-        head.append(make("small", "block-grade"), make("small", "read-outcome"));
+        head.append(make("small", "block-grade"), make("small", "loop-comparison"), make("small", "read-outcome"));
         body.append(make("div", "block-payload"));
         row.append(head, body);
       }
@@ -62,6 +62,11 @@ export class BlockList {
           "Model read candidate; no report or completed dashboard read on this connection.";
       }
       row.dataset.state = reported ? "reported" : block.no_reply ? "no-reply" : "unqueried";
+      const comparison = block.comparison, badge = row.querySelector(".loop-comparison");
+      badge.textContent = !comparison ? "" : comparison.same_payload == null
+        ? "No " + comparison.loop + " report" : comparison.same_payload
+          ? "Same on both" : "Differs from " + comparison.loop;
+      badge.classList.toggle("different", comparison?.same_payload === false);
       row.querySelector(".read-outcome").textContent = reported && block.no_reply ? "No reply · last report" : "";
       current.set(id, row);
       if (block.selector == null) slots.set(block.block, body);
@@ -112,7 +117,8 @@ export class DeviceBlocks {
     this.generation = 0;
   }
 
-  update(peer, status, job, connected) {
+  update(peer, status, job, connected, other, receiveOnly) {
+    const version = [peer?.block_version, other?.key, other?.block_version].join("/");
     const online = connected && status.connection === "online";
     if (this.online !== online) {
       this.online = online;
@@ -124,7 +130,7 @@ export class DeviceBlocks {
       this.routeModel = peer?.model;
       if (this.routeModel !== this.screens.template.model) this.screens.show(null);
     }
-    const available = connected && peer?.node && status.connection === "online" &&
+    const available = !receiveOnly && connected && peer?.node && status.connection === "online" &&
       status.mode === "normal" && status.features?.includes("block_transfers");
     this.canRefresh = available && job?.phase !== "reading";
     this.button.title = available ? "Read configuration blocks from this device" :
@@ -138,8 +144,8 @@ export class DeviceBlocks {
       this.count.textContent = this.key;
       this.empty.hidden = false;
       this.empty.textContent = "Route no longer observed on this connection.";
-    } else if (connected && this.version !== (peer.block_version ?? 0)) {
-      this.version = peer.block_version ?? 0;
+    } else if (connected && this.version !== version) {
+      this.version = version;
       this.load();
     }
   }

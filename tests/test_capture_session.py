@@ -18,6 +18,7 @@ from tekmar_tn4 import (
     NullTransport,
     Packet,
     PanelState,
+    Subscriptions,
     TekmarTn4Client,
 )
 from tekmar_tn4.normal_trace import NormalTraceState
@@ -88,8 +89,12 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_clients_keep_exact_ids_and_leave_with_the_session(self):
         gateway = Gateway(ENDPOINT)
         changed = asyncio.Event()
-        local = LinkClient(7, ClientRole.DASHBOARD, "1.0", True, 11)
-        foreign = LinkClient(2**64 - 1, ClientRole.PYTHON, "2.0", False, 12)
+        local = LinkClient(
+            7, ClientRole.DASHBOARD, "1.0", True, 11, Subscriptions(trace_mask=3)
+        )
+        foreign = LinkClient(
+            2**64 - 1, ClientRole.PYTHON, "2.0", False, 12, Subscriptions()
+        )
 
         async def updates():
             yield foreign, local
@@ -106,6 +111,8 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
                 first, second = gateway.feed.snapshot()["status"]["link_clients"]
                 self.assertEqual(first["application"], "tekmarshark")
                 self.assertTrue(first["local"])
+                self.assertEqual(first["wants"]["trace_mask"], 3)
+                self.assertFalse(second["wants"]["trace_mask"])
                 self.assertEqual(second["id"], "ffffffffffffffff")
                 self.assertEqual(second["version"], "2.0")
                 wake = gateway.feed.changed

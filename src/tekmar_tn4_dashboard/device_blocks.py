@@ -46,6 +46,7 @@ from .peers import Tn4Peer, block_label
 from .tn4_layout import tn4_spans
 from .trace_view import tn4_quality
 from .wire_layout import byte_diagram
+from .wiring import wiring_map
 
 _654_PRIORITY_BLOCKS = frozenset(
     (
@@ -59,6 +60,9 @@ _654_PRIORITY_BLOCKS = frozenset(
 BLOCK_TITLES = {
     0: "Identification",
     0x01: "Heating terminals and pumps",
+    0x02: "Heating reset",
+    0x4D: "Mix pump runtime",
+    0x50: "Mix pump availability",
     0x04: "Cooling setup",
     0x08: "Fan setup",
     FILTER_DATA: "Filter service",
@@ -151,11 +155,26 @@ def report_index(feed: Feed, key: str) -> list[Row]:
     if peer.path.node:
         keys.update(_plan(feed, peer, peer.identity))
     unanswered = peer.unanswered
+    other = None
+    if peer.model == "402" and peer.master_loop:
+        for pair in wiring_map(feed)["inferred_controllers"]:
+            if key in pair:
+                other = feed.control_peer(next(path for path in pair if path != key))
+                break
     rows = []
     for k in ordered(keys):
         row = _entry(*k)
         if message := peer.block_message(k):
             row.update(describe_report(message))
+            if other is not None:
+                sibling = other.block_message(k)
+                row["comparison"] = {
+                    "key": other.key,
+                    "loop": other.master_loop,
+                    "same_payload": None
+                    if sibling is None
+                    else sibling.payload == message.payload,
+                }
         if k in unanswered:
             row["no_reply"] = True
         rows.append(row)
@@ -233,7 +252,7 @@ def _tx_failure(batch: NativeBlockBatch) -> str | None:
 
 
 async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
-    peer = feed.tn4_peer(key)
+    peer = feed.control_peer(key)
     if peer is None or not peer.path.node:
         raise ValueError("Select an observed, addressable tN4 device")
     path = peer.path
@@ -255,7 +274,7 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
             b, s = plan.pop(0)
             progress.update(block=b, selector=s)
             feed.wake()
-            if feed.peers.get(key) is not peer:
+            if feed.control_peer(key) is not peer:
                 raise RuntimeError("Device path changed during refresh")
             if feed.status["connection"] == "offline":
                 raise ConnectionError("Gateway disconnected during refresh")
@@ -266,7 +285,7 @@ async def refresh_blocks(feed: Feed, reader: NativeReader, key: str) -> Row:
                 source=Tn4Address(0, 0),
                 timeout=DEFAULT_BLOCK_TIMEOUT,
             )
-            if feed.peers.get(key) is not peer:
+            if feed.control_peer(key) is not peer:
                 raise RuntimeError("Device path changed during refresh")
             if feed.status["connection"] == "offline":
                 raise ConnectionError("Gateway disconnected during refresh")

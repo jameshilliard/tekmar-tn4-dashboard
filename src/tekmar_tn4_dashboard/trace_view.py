@@ -13,6 +13,8 @@ from tekmar_tn4 import (
     GatewayErrorCounter,
     Packet,
     ProtocolError,
+    Subscriptions,
+    SubscriptionState,
     Tn4Address,
     Tn4Frame,
     Tn4Message,
@@ -351,6 +353,34 @@ def announcement_spans(message: TrpcPacket) -> list[Span] | None:
     return result
 
 
+def _stream_spans(streams: Subscriptions, label: str) -> list[Span]:
+    flags = ", ".join(
+        name
+        for name, selected in (
+            ("Reports", streams.reporting),
+            ("Blocks", streams.block_cache),
+            ("Status", streams.status_cache),
+            ("Devices", streams.presence),
+            ("Setbacks", streams.setbacks),
+        )
+        if selected
+    )
+    raw = streams.encode()
+    parts = [span(raw[:1], f"{label}: {flags or 'None'}", "field")]
+    for index, kind in enumerate(("Trace", "Errors"), start=1):
+        sources = [f"Bus {i}" for i in range(5) if raw[index] & (1 << i)]
+        if raw[index] & 32:
+            sources.append("Gateway")
+        parts.append(
+            span(
+                raw[index : index + 1],
+                f"{label} {kind}: {', '.join(sources) or 'None'}",
+                "field",
+            )
+        )
+    return parts
+
+
 def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
     raw = packet.data
     name = message.method_name or (
@@ -413,6 +443,20 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
             result.append(span(body[:1], phase, "field"))
             result.append(span(body[1:], f"Update ID: {notice.owner:016x}", "field"))
         return result
+    if message.method_id == BridgeMethod.NORMAL_SUBSCRIPTIONS:
+        if message.service is TrpcService.REQUEST and not message.extra:
+            return result
+        snapshot = SubscriptionState.decode(message.extra)
+        if message.service is TrpcService.RESPONSE_REQUEST and snapshot:
+            result.extend(_stream_spans(snapshot.active, "Enabled"))
+            result.extend(_stream_spans(snapshot.required, "Required"))
+        else:
+            result[1]["coverage"] = "unknown"
+            if message.extra:
+                result.append(
+                    span(message.extra, "Unrecognized stream state", "unknown")
+                )
+        return result
     if message.method_id == BridgeMethod.CLIENT_PRESENCE:
         body = message.extra
         client = Announcement.decode(body)
@@ -429,7 +473,8 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
                     span(body[:1], client.kind.name.title(), "field"),
                     span(body[1:2], client_role(client.role), "field"),
                     span(body[2:10], f"Session: {client.session_id:016x}", "field"),
-                    span(body[10:], f"tekmar-tn4: {client.version}", "field"),
+                    *_stream_spans(client.wants, "Requested"),
+                    span(body[13:], f"tekmar-tn4: {client.version}", "field"),
                 )
             )
         return result

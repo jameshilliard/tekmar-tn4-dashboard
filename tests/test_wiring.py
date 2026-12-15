@@ -3,6 +3,8 @@ import unittest
 from tekmar_tn4 import (
     DeviceIdentity,
     DevicePresence,
+    PresenceChange,
+    PresenceEvent,
     PresenceSnapshot,
     PresenceStats,
     Tn4Frame,
@@ -10,7 +12,9 @@ from tekmar_tn4 import (
 )
 from tekmar_tn4.protocol.tn4 import Tn4Address, Tn4Message
 
+from tekmar_tn4_dashboard.device_blocks import report_index
 from tekmar_tn4_dashboard.feed import Feed
+from tekmar_tn4_dashboard.settings_service import SettingConflict, SettingsService
 from tekmar_tn4_dashboard.wiring import wiring_map
 
 
@@ -118,6 +122,18 @@ class WiringTests(unittest.TestCase):
             [s["expansion"] for s in plan["sources"]], ["Boil Exp.", "Mix Exp."]
         )
         self.assertEqual([s["port"] for s in plan["sources"]], [0, 3])
+        self.assertEqual(
+            plan["receive_aliases"], {"3:04:1F": peers[0].key, "0:07:1F": peers[1].key}
+        )
+        for i, peer in enumerate(peers):
+            payload = bytes((2, 0, 1, i))
+            msg = Tn4Message(0x2E7, peer.path.address, payload)
+            self.feed.remember_block(peer, Tn4Frame(peer.path.port, 1, msg.to_bytes()))
+        for i, peer in enumerate(peers):
+            row = next(r for r in report_index(self.feed, peer.key) if r["block"] == 2)
+            self.assertEqual(row["comparison"]["key"], peers[1 - i].key)
+            self.assertFalse(row["comparison"]["same_payload"])
+            self.assertEqual(bytes.fromhex(row["payload_hex"])[-1], i)
         peers[1].identity = DeviceIdentity(103301, 1191, 2, 1)
         self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
         peers[1].identity = peers[0].identity
@@ -128,6 +144,25 @@ class WiringTests(unittest.TestCase):
             )
         )
         self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
+
+    def test_receive_path_cannot_control_and_is_released_by_delta(self) -> None:
+        path = Tn4Path(0, 4, 31)
+        key = self.feed.observe(master(3, 4, 31, b""))
+        self.feed.presence_update(directory(DevicePresence(path, frozenset((0, 3)), 1)))
+        self.assertIsNotNone(self.feed.tn4_peer(key))
+        self.assertIsNone(self.feed.control_peer(key))
+        with self.assertRaises(SettingConflict):
+            SettingsService(self.feed, None).list(key)
+        self.feed.presence_update(
+            PresenceEvent(
+                PresenceChange.RETURNED,
+                2,
+                16,
+                DevicePresence(path, frozenset((0,)), 15),
+            )
+        )
+        self.assertEqual(wiring_map(self.feed)["receive_aliases"], {})
+        self.assertEqual(self.feed.primary_key(key), key)
 
     def test_trace_has_no_implicit_aliases_or_targets(self) -> None:
         self.feed.status["mode"] = "raw"

@@ -147,6 +147,8 @@ class SettingsService:
         peer = self.feed.tn4_peer(key.upper())
         if peer is None:
             raise KeyError("No tN4 device observed on this route")
+        if self.feed.primary_key(peer.key) != peer.key:
+            raise SettingConflict("Receive-only path; select the primary device route")
         return peer
 
     def list(self, key: str) -> DeviceSettings:

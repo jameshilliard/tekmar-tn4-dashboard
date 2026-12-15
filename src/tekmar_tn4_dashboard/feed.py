@@ -205,6 +205,16 @@ class Feed:
         peer = self.peers.get(key)
         return peer if isinstance(peer, Tn4Peer) else None
 
+    def primary_key(self, key: str) -> str:
+        """A confirmed alternate receive path is not a separate control target."""
+        if self.status.get("mode") == "normal" and "presence" in self.status:
+            return self.presence.routes.get(key, key)
+        return key
+
+    def control_peer(self, key: str) -> Tn4Peer | None:
+        """Never redirect a read or write to a different route."""
+        return self.tn4_peer(key) if self.primary_key(key) == key else None
+
     def peer_details(self, peer: Peer) -> Row:
         if not isinstance(peer, Tn4Peer):
             return peer.details()

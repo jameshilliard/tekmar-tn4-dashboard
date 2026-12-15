@@ -1089,7 +1089,7 @@ async def apply_setting(
     if feed.frame_log is not None and feed.frame_log.read_only:
         raise ValueError("Cannot edit settings in a read-only capture")
     if (
-        feed.tn4_peer(peer.key) is not peer
+        feed.control_peer(peer.key) is not peer
         or review is None
         or peer.owner != review.owner
     ):
@@ -1108,7 +1108,7 @@ async def apply_setting(
         )
     result = await _write(link, review, value)
     if (
-        feed.tn4_peer(peer.key) is not peer
+        feed.control_peer(peer.key) is not peer
         or peer.owner != review.owner
         or peer.identity != review.identity
     ):

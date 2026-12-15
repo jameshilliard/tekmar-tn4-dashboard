@@ -71,8 +71,7 @@ export function deviceCard(d, onClick, summary = []) {
       d.family === "gateway"
         ? "Interface gateway"
         : d.routes
-          ? d.routes.length +
-            (d.routes.length === 1 ? " network path" : " network paths")
+          ? d.routes.map(p => p.master_loop + " · Bus " + p.port).join(" / ")
           : (d.address != null ? "tHA " + d.address + " · " : "") +
             (d.port == null ? "Inventory" : "Bus " + d.port) +
             (d.node == null
@@ -82,7 +81,7 @@ export function deviceCard(d, onClick, summary = []) {
                   .map((v) => v.toString(16).toUpperCase().padStart(2, "0"))
                   .join(":")),
     ),
-    make("span", "reading", readable(d.family || "Unidentified")),
+    make("span", "reading", d.routes ? "House Control" : readable(d.family || "Unidentified")),
   );
   if (summary.length)
     text.append(make("small", "device-summary", summary.join(" · ")));
