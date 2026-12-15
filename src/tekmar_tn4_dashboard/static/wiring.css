@@ -1,0 +1,64 @@
+.wiring-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.wiring-bar select {
+  border: 1px solid #bfccc6;
+  background: white;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: .86rem;
+}
+#wiring-total {
+  margin-left: auto;
+  color: var(--muted);
+  font: .82rem/1.4 var(--mono);
+}
+#wiring-sheet {
+  background: #fcfdfc;
+  border-block: 1px solid var(--line);
+  min-height: 9rem;
+}
+#wiring-sheet svg { display: block; width: 100%; }
+#wiring-sheet:not(:has(svg)) { padding: 16px; color: var(--muted); }
+#wiring-sheet [role=button] { cursor: pointer; outline: none; }
+#wiring-sheet [role=button]:is(:hover,:focus-visible) .housing {
+  stroke: #087759;
+  stroke-width: 2.5;
+  fill: #e7f7ef;
+}
+.wiring-note {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: .84rem;
+}
+@media (max-width: 1150px) {
+  .rail-end { display: none; }
+  .rail { justify-content: space-between; }
+}
+@media (min-width: 681px) and (max-width: 945px) {
+  .rail { gap: 8px; padding: 8px 12px; }
+  .rail nav { gap: 2px; }
+  .rail nav button { font-size: .8rem; gap: 5px; padding: 8px 6px; }
+  .rail nav button img { display: none; }
+}
+@media (max-width: 680px) {
+  .rail nav { display: grid; grid-template-columns: repeat(6, auto); }
+  .wiring-bar { gap: 6px; }
+  .wiring-bar .segments { margin-right: auto; }
+  .wiring-bar .segments button { padding: 5px; font-size: .8rem; }
+  #wiring-total { order: 1; width: 100%; font-size: .76rem; }
+}
+@media (max-width: 450px) {
+  .rail nav { grid-template-columns: repeat(3, 1fr); }
+  .rail nav button { flex-direction: row; gap: 5px; min-height: 36px; }
+  .wiring-bar select { order: 1; }
+  #wiring-total { width: auto; max-width: 60%; }
+}
+@media (max-width: 345px) {
+  .rail nav button { gap: 3px; font-size: .68rem; }
+  .rail nav .icon-image { width: 14px; height: 14px; }
+}

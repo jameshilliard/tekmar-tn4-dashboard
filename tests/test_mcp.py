@@ -175,6 +175,7 @@ class McpHttpTests(unittest.TestCase):
             {t["name"] for t in tools},
             {
                 "network_status",
+                "wiring_diagram",
                 "operating_status",
                 "bus_timeline",
                 "trace_search",
@@ -222,9 +223,32 @@ class McpHttpTests(unittest.TestCase):
             (status["mode"], status["model"], status["profile"]), ("normal", 485, 1)
         )
         self.assertEqual(client.get("/").status_code, 200)
-        self.assertEqual(client.get("/api/state").json()["status"]["mode"], "normal")
+        state = client.get("/api/state").json()
+        self.assertEqual(state["status"]["mode"], "normal")
+        self.assertEqual(state["wiring"], self.tool(client, "wiring_diagram"))
         with client.websocket_connect("/ws") as socket:
-            self.assertEqual(socket.receive_json()["status"]["mode"], "normal")
+            first = socket.receive_json()
+            self.assertEqual(first["status"]["mode"], "normal")
+            self.assertEqual(first["wiring"], state["wiring"])
+
+    def test_wiring_only_changes_on_topology_or_input_changes(self) -> None:
+        client, gateway = self.server()
+        feed = gateway.feed
+        feed.set_ports(range(4))
+        feed.state("Connected", connection="online", mode="normal", model=485)
+        with client.websocket_connect("/ws") as socket:
+            self.assertEqual(len(socket.receive_json()["wiring"]["buses"]), 4)
+            assert client.portal is not None
+            client.portal.call(feed.publish, "system", "info", "Unrelated event")
+            self.assertNotIn("wiring", socket.receive_json())
+
+            def alert() -> None:
+                feed.state("Input change", alert_inputs=[None, True, False])
+
+            client.portal.call(alert)
+            changed = socket.receive_json()["wiring"]
+            self.assertIs(changed["alerts"][1]["active"], True)
+            self.assertEqual(self.tool(client, "wiring_diagram"), changed)
 
     def test_operating_snapshot_is_not_a_capture_or_a_new_peer(self) -> None:
         client, gateway = self.server()

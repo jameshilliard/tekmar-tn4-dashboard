@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from tekmar_tn4 import (
     DeviceIdentity,
+    LoopKind,
     Tn4Frame,
     Tn4Message,
     Tn4Path,
@@ -85,6 +86,7 @@ class Tn4Peer(SeenPeer):
     owner: UUID = field(default_factory=uuid4)
     identity: DeviceIdentity | None = None
     family: str | None = None
+    master_loop: str | None = None
     calling: bool | None = None
     block_version: int | None = None
     reports: dict[int, Tn4Message] = field(default_factory=dict)
@@ -126,6 +128,18 @@ class Tn4Peer(SeenPeer):
     def update_state(self, state: Tn4State, seq: int) -> None:
         self.updated_seq = seq
         self.identity = state.identity(self.path)
+        water = state.water_source(self.path)
+        self.master_loop = None
+        if (
+            water
+            and water.announces_own_subnet
+            and (loop := water.assignment)
+            and loop.subnet == self.path.subnet
+        ):
+            if loop.kind is LoopKind.BOILER:
+                self.master_loop = "Boiler"
+            elif loop.mix_number is not None:
+                self.master_loop = f"Mix {loop.mix_number}"
         product = self.identity.product if self.identity else None
         self.family = (
             product.family

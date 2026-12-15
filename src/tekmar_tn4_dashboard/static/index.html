@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/static/device-pages.css" />
     <link rel="stylesheet" href="/static/peer-settings.css" />
     <link rel="stylesheet" href="/static/viewfinder.css" />
+    <link rel="stylesheet" href="/static/wiring.css" />
     <script type="module" src="/static/app.js"></script>
   </head>
   <body data-layout="mixed">
@@ -21,6 +22,9 @@
       <nav aria-label="Workspace">
         <button data-page="monitor" data-live-only data-title="Network monitor" aria-current="page">
           <i data-icon="activity"></i>Monitor
+        </button>
+        <button data-page="wiring" aria-controls="wiring-view" data-live-only data-title="Wiring diagram">
+          <i data-icon="waypoints"></i>Wiring
         </button>
         <button data-page="viewfinder" title="Viewfinder">
           <i data-icon="scan-line"></i>Viewfinder
@@ -277,6 +281,22 @@
               </div>
             </section>
           </div>
+        </section>
+        <section id="wiring-view" hidden aria-label="Gateway wiring diagram">
+          <div class="wiring-bar">
+            <div class="segments" role="group" aria-label="Receive paths">
+              <button type="button" data-paths="primary" aria-pressed="true">Primary paths</button>
+              <button type="button" data-paths="all" aria-pressed="false">All RX paths</button>
+            </div>
+            <select id="wiring-bus" aria-label="Diagram bus"></select>
+            <span id="wiring-total"></span>
+            <button type="button" class="icon" id="wiring-download" disabled
+              aria-label="Download wiring diagram as SVG" title="Download wiring diagram as SVG">
+              <i data-icon="download"></i>
+            </button>
+          </div>
+          <div id="wiring-sheet"></div>
+          <p class="wiring-note">Observed routes, not physical cable order. Wire colors identify buses. Unaddressed expanders and end-device terminals are not shown.</p>
         </section>
         <section id="viewfinder" hidden aria-label="Viewfinder">
           <div class="vf-bar">

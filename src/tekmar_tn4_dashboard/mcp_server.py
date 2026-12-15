@@ -34,6 +34,7 @@ from .mcp_schema import (
 )
 from .peers import TrpcPeer
 from .viewfinder import viewfinder_tools
+from .wiring import wiring_map
 
 _READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -184,6 +185,24 @@ def diagnostics_server(
             if feed.frame_log
             else {"enabled": False},
         }
+
+    @mcp.tool(
+        title="Map gateway terminals and observed tN4 routes", annotations=_READ_ONLY
+    )
+    async def wiring_diagram() -> Row:
+        """Read the Wiring tab's map from dashboard memory. No probing, edits or I/O.
+
+        Check connection first. Match sources.port to buses.port for terminal
+        numbers. Presence lists each logical address once; also_received_on
+        names other MCU-confirmed RX paths, not extra devices. Trace lists
+        individual RX paths without merging; inventory only identifies a tHA
+        address and port. master_loop labels the sender's own announced subnet,
+        not the gateway connector. Use key with device_state for peer details.
+        Alerts are separate gateway inputs; null means unknown. No RX does not
+        prove an empty bus. Physical cable order, expanders, conductor colors
+        and the number of enclosures cannot be inferred from these routes.
+        """
+        return wiring_map(feed)
 
     @mcp.tool(title="Read cached MCU operating samples", annotations=_READ_ONLY)
     async def operating_status(

@@ -17,6 +17,7 @@ import { ThermostatSettings } from "./thermostat-settings.js";
 import { settingTemperature, temperatureText } from "./temperature.js";
 import { periodName } from "./gateway-readings.js";
 import { Viewfinder } from "./viewfinder.js";
+import { Wiring } from "./wiring.js";
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
 const el = (tag, text, cls) => {
@@ -103,6 +104,18 @@ const rows = (body, data, empty, width, cells, click) => {
   body.replaceChildren(out);
 };
 const viewfinder = new Viewfinder();
+const wiring = new Wiring($("#wiring-view"), (source) => {
+  const peer = state.peers.find(p => p.key === source.key);
+  const paths = inventoryPaths(state.devices, state.peers);
+  const device = state.devices.find(d =>
+    d.key === source.key || paths.get(d.key)?.key === source.key);
+  if (device) deviceDetails(device.address);
+  else if (peer) peerDetails(peer);
+  else openDetail("Network source " + source.key, [
+    el("p", "Heard by the gateway. No detailed reports in this session.", "meta"),
+    traceShortcut(source.key, "tn4"),
+  ]);
+});
 function defaultPage() {
   return catalog.live !== false ? "monitor" : catalog.archive ? "viewfinder" : "diagnostics";
 }
@@ -114,21 +127,25 @@ function setPage(which) {
     viewfinder.close();
     if (Viewfinder.linked()) history.replaceState(null, "", location.pathname + location.search);
   }
+  if (which === "wiring" && location.hash !== "#wiring")
+    history.replaceState(null, "", "#wiring");
+  else if (which !== "wiring" && location.hash === "#wiring")
+    history.replaceState(null, "", location.pathname + location.search);
   page = which;
   $("#traffic-totals").replaceChildren(
     ...(which === "diagnostics" && catalog.live !== false
       ? [trafficPanel(null, (key) => traceTabs.devices.name(key))]
       : []),
   );
-  for (const id of ["monitor", "operations", "diagnostics", "clients", "viewfinder"])
-    $("#" + id).hidden = id !== which;
-  syncTrafficPanels();
   for (const b of $$("[data-page]")) {
+    const section = b.getAttribute("aria-controls") || b.dataset.page;
+    $("#" + section).hidden = b.dataset.page !== which;
     if (b.dataset.page === which) {
       b.setAttribute("aria-current", "page");
       $("#title").textContent = b.dataset.title || b.textContent.trim();
     } else b.removeAttribute("aria-current");
   }
+  syncTrafficPanels();
   render();
 }
 function setView(v) {
@@ -157,7 +174,8 @@ function selectOperation(op) {
 $$("[data-page]").forEach((b) => (b.onclick = () => setPage(b.dataset.page)));
 window.addEventListener("hashchange", () => {
   if (Viewfinder.linked()) setPage("viewfinder");
-  else if (page === "viewfinder") setPage(defaultPage());
+  else if (location.hash === "#wiring" && catalog.live !== false) setPage("wiring");
+  else if (page === "viewfinder" || page === "wiring") setPage(defaultPage());
 });
 $$("button[data-view]").forEach(
   (b) => (b.onclick = () => setView(b.dataset.view)),
@@ -335,6 +353,10 @@ function render({skipMonitor = false} = {}) {
     (st.transport ?? "Waiting") + " / " + (st.baudrate ?? "—");
   $("#problem").hidden = !st.problem;
   $("#problem").textContent = st.problem || "";
+  if (page === "wiring") {
+    wiring.update(state, online && snapshotReady);
+    return;
+  }
   if (page === "diagnostics") {
     renderDiagnostics();
     return;
@@ -1633,6 +1655,7 @@ async function init() {
       if (!Viewfinder.linked()) setPage(defaultPage());
       return;
     }
+    if (location.hash === "#wiring") setPage("wiring");
     $("#operator").hidden = !catalog.locked;
     $("#access-status").hidden = catalog.locked;
     choose(

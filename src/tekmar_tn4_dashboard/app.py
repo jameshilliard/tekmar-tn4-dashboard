@@ -59,6 +59,7 @@ from .peers import Tn4Peer
 from .settings_routes import settings_routes
 from .settings_service import APPLY_SECONDS, SettingsService
 from .viewfinder import viewfinder_routes
+from .wiring import wiring_map
 
 
 class Operation(BaseModel):
@@ -220,7 +221,11 @@ def create_app(
 
     @app.get("/api/state")
     async def state() -> dict[str, Any]:
-        return {**feed.snapshot(), "clients": clients.snapshot()}
+        return {
+            **feed.snapshot(),
+            "clients": clients.snapshot(),
+            "wiring": wiring_map(feed),
+        }
 
     @app.get("/api/clients")
     async def client_sessions() -> dict[str, Any]:
@@ -440,8 +445,12 @@ def create_app(
 
         async def stream() -> None:
             cursor = None
+            previous_wiring = None
             while True:
                 update = feed.snapshot(cursor)
+                wiring = wiring_map(feed)
+                if update["type"] == "snapshot" or wiring != previous_wiring:
+                    update["wiring"] = previous_wiring = wiring
                 update["clients"] = clients.snapshot()
                 update["pins_revision"] = pins.revision if pins is not None else None
                 cursor = update["seq"]
