@@ -144,6 +144,11 @@ class FrameRenderer:
 
     def _invalid(self, packet: Packet, record: InvalidCapture, **meta: Any) -> None:
         why = str(data(record.reason)).replace("_", " ")
+        evidence = record.trailer_fields
+        if evidence:
+            ack = "dominant" if record.ack_sampled else "recessive"
+            why += f" at {evidence['trailer_field']} (ACK sampled {ack})"
+            meta["fields"] = evidence
         prefix = [
             *self._prefix("Invalid RX", record.port, record.timestamp_ms),
             field(1, f"Failure: {why}", "envelope"),

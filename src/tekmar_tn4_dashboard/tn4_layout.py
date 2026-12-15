@@ -2,17 +2,29 @@
 
 from dataclasses import dataclass
 
-from tekmar_tn4 import StageCommand, Tn4Frame, Tn4Message, fahrenheit_to_celsius
-from tekmar_tn4.protocol.tn4 import HumidityObservation, TruncatedPayload
-from tekmar_tn4.protocol.tn4.payloads import block_fields, control_words
+from tekmar_tn4 import (
+    SnowmeltKey,
+    SnowmeltReport,
+    SnowmeltSensorFlag,
+    StageCommand,
+    Tn4Frame,
+    Tn4Message,
+    fahrenheit_to_celsius,
+)
+from tekmar_tn4.protocol.tn4 import (
+    HumidityObservation,
+    TruncatedPayload,
+    unmapped_fields,
+)
+from tekmar_tn4.protocol.tn4.payloads import block_fields
 from tekmar_tn4.protocol.tn4.payloads.codec import SETBACK
 from tekmar_tn4.protocol.tn4.payloads.layouts import (
     BLOCK_SELECTORS,
     SETPOINT_FIELDS,
-    LinkCounterBlock,
-    fixed_block_layout,
+    block_word_layout,
 )
 from tekmar_tn4.protocol.tn4.payloads.observations import IDENTITY_FIELDS
+from tekmar_tn4.protocol.tn4.payloads.snowmelt import SNOW_SCAN_ROLE, snowmelt_key_name
 from tekmar_tn4.protocol.tn4.payloads.thermostat import HUMIDITY_STATUS
 
 from .wire_layout import Bit, Span, Values, group, span
@@ -25,6 +37,7 @@ class Packed:
     label: str
     # Least significant field first; the display orders bit 7 on the left.
     groups: tuple[BitField, ...]
+    raw_key: str | None = None
 
 
 def flags(label: str, *groups: BitField) -> Packed:
@@ -67,12 +80,6 @@ WWSD = flags(
 )
 STAGE_OUTPUT = flags("Stage output", ("Output level", 7), ("Stage", 1))
 
-_NAMED_VALUES = {
-    "SnowSeqType": {"hydronic", "electric"},
-    "ModeSyncReport": {"previous_mode", "current_mode"},
-    "FCMemberStatus": {"override_status", "master_state"},
-    "FCMasterStatus": {"state"},
-}
 _STATES = {
     "Enabled": ("Disabled", "Enabled"),
     "Demand": ("Idle", "Active"),
@@ -129,11 +136,11 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         flags(
             "Demand",
             ("Stage", 1),
-            ("Override", 2),
+            ("Override", 2, "override_status"),
             ("First report", 1),
             ("Setpoint", 1),
             ("DHW", 1),
-            ("Priority", 2),
+            ("Priority", 2, "priority_level"),
         ),
         flags("Output", ("Pump delay", 6), ("Pump not required", 1), ("Output on", 1)),
     ),
@@ -154,7 +161,7 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
             ("Demand", 1),
             ("Cooling", 1),
             ("Mode", 2),
-            ("Priority", 2),
+            ("Priority", 2, "stat_priority"),
         ),
         ("target_temp_raw", 2),
         ("temp1_raw", 2),
@@ -174,8 +181,8 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
     "FanDuctStatus": (
         flags(
             "Fan status",
-            ("Fan 1", 2),
-            ("Fan 2", 2),
+            ("Fan 1", 2, "fan1"),
+            ("Fan 2", 2, "fan2"),
             ("Optimum start", 2),
             ("Freeze protect", 1),
             ("Reserved", 1),
@@ -184,7 +191,7 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         ("coil_temp", 2),
     ),
     "SlabStatus": (
-        flags("Slab", ("Status", 3), ("Reserved", 5)),
+        flags("Slab", ("Status", 3, "slab_status"), ("Reserved", 5)),
         "target",
         ("current", 2),
     ),
@@ -303,11 +310,9 @@ def block_slots(
     block: int, mask: int, *, positional: bool = False, update: bool = False
 ) -> list[Field]:
     n = mask.bit_length()
-    layout = fixed_block_layout(block, update=update) or ()
+    layout = block_word_layout(block, update=update)
     if block == 0:
         layout = tuple((f.name, f.width) for f in IDENTITY_FIELDS)
-    elif names := control_words(block):
-        layout = tuple((name, 2) for name in names)
     slots = [(name, width, byte) for name, width in layout for byte in range(width)]
     result: list[Field] = []
     i = 0
@@ -321,11 +326,7 @@ def block_slots(
                     i += width
                     continue
                 label = f"{name} byte {byte + 1}/{width}"
-                result.append(
-                    Annotation(label, 1, (), unresolved=True)
-                    if block in (0, LinkCounterBlock.MESSAGE_COUNTS)
-                    else label
-                )
+                result.append(Annotation(label, 1, (), unresolved=True))
             else:
                 result.append(next(iter(block_fields(block, i, 0))))
         elif positional:
@@ -394,6 +395,59 @@ def humidity_layout(observation: HumidityObservation) -> list[Field]:
                 unresolved=True,
             )
         )
+    return parts
+
+
+def snowmelt_layout(message: Tn4Message, fields: Values) -> list[Field]:
+    report = message.report_as(SnowmeltReport)
+    parts: list[Field] = [
+        flags("Snowmelt address", ("Role", 3), ("ID", 5)),
+        "pairs" if report else "count",
+    ]
+    if report is None:
+        count = fields.get("count")
+        if not isinstance(count, int):
+            return parts
+        scan = fields.get("destination_type") == SNOW_SCAN_ROLE and count == 1
+        for i, key in enumerate(message.payload[2 : 2 + count]):
+            name = snowmelt_key_name(key, scan=scan)
+            label = f"0x{key:02X} " + (describe(name) if name else "Unknown key")
+            parts.append(Annotation(label, 1, (f"key{i}",)))
+        return parts
+    for i, pair in enumerate(report.pairs):
+        prefix = f"pair{i}_"
+        parts.append(Annotation(f"Key 0x{pair.key:02X}", 1, (prefix + "key",)))
+        if pair.key == SnowmeltKey.SENSOR_FLAGS:
+            groups: list[BitField] = [
+                (describe(name.lower()), 1, prefix + "sensor_" + name.lower())
+                for name in SnowmeltSensorFlag.__members__
+            ]
+            parts.extend(
+                (
+                    Packed("Sensor flags", tuple(groups[:8]), prefix + "sensor_flags"),
+                    flags(
+                        "Water sensor",
+                        *groups[8:],
+                        ("Reserved", 6, prefix + "sensor_reserved"),
+                    ),
+                )
+            )
+        elif pair.key == SnowmeltKey.OPERATING_STATE:
+            # A stale running substate is seen even while the zone reports Off.
+            substate = prefix + "operating_substate"
+            if fields.get(prefix + "operating_state_name") in ("off", "unavailable"):
+                parts.append(
+                    Annotation("Substate (inactive)", 1, (substate, substate + "_name"))
+                )
+            else:
+                parts.append(substate)
+            parts.append(prefix + "operating_state")
+        else:
+            value = next(
+                (k for k in fields if k.startswith(prefix) and k != prefix + "key"),
+                "Unmapped value",
+            )
+            parts.append((value, 2))
     return parts
 
 
@@ -517,30 +571,9 @@ def payload_layout(message: Tn4Message, fields: Values) -> list[Field]:
             ("remote_temperature", 2),
         ]
     if msg in ("SnowmeltZoneStatus", "SnowmeltZoneStatusRequest") and len(raw) >= 2:
-        parts: list[Field] = [
-            flags("Snowmelt address", ("Role", 3), ("ID", 5)),
-            "pairs" if msg == "SnowmeltZoneStatus" else "count",
-        ]
-        for i in range(min(raw[1], len(raw) - 2)):
-            parts.append(
-                f"pair{i}_key" if msg == "SnowmeltZoneStatus" else f"Key {i + 1}"
-            )
-            if msg == "SnowmeltZoneStatus":
-                prefix = f"pair{i}_"
-                keys = [
-                    k.removeprefix(prefix)
-                    for k in fields
-                    if k.startswith(prefix) and k != prefix + "key"
-                ]
-                if "operating_state" in keys:
-                    parts.extend(
-                        [prefix + "operating_substate", prefix + "operating_state"]
-                    )
-                else:
-                    parts.append((prefix + keys[0] if keys else "Unmapped value", 2))
-        return parts
+        return snowmelt_layout(message, fields)
     if msg in ("MasterStatus", "PlantLoopStatus"):
-        parts = [
+        parts: list[Field] = [
             ("supply_temp", 2),
             ("return_temp", 2),
             "Target low",
@@ -602,7 +635,7 @@ def tn4_spans(
     frame: Tn4Frame | Tn4Message, fields: Values, *, expand_slot_mask: bool = True
 ) -> tuple[Span, Span]:
     message = frame.message if isinstance(frame, Tn4Frame) else frame
-    named_values = _NAMED_VALUES.get(message.name or "", set())
+    unmapped = unmapped_fields(message, fields)
     raw = frame.body if isinstance(frame, Tn4Frame) else message.to_bytes()
     used: set[str] = set()
     header = [
@@ -625,6 +658,8 @@ def tn4_spans(
         if index >= len(raw):
             break
         if isinstance(field, Packed):
+            if field.raw_key:
+                used.add(field.raw_key)
             part = span(
                 raw[index : index + 1], field.label, "header" if index < 4 else "field"
             )
@@ -675,7 +710,7 @@ def tn4_spans(
                     if named in fields:
                         used.add(named)
                         meaning = str(fields[named])
-                    elif key in named_values:
+                    elif key in unmapped:
                         bit["coverage"] = "unknown"
                 if meaning is not None:
                     if meaning in {"unknown", "ambiguous", "unsupported"}:
@@ -692,7 +727,8 @@ def tn4_spans(
             index += 1
         elif isinstance(field, Annotation):
             chunk = raw[index : index + field.width]
-            out = span(chunk, field.label, "unknown" if field.unresolved else "field")
+            unknown = field.unresolved or not unmapped.isdisjoint(field.keys)
+            out = span(chunk, field.label, "unknown" if unknown else "field")
             if len(chunk) < field.width:
                 out["coverage"] = "invalid"
                 out["label"] += f" (only {len(chunk)}/{field.width} bytes)"
@@ -719,18 +755,26 @@ def tn4_spans(
                 val = fields[name]
                 used.add(name)
             unit = " °F" if name + "_f" in fields else ""
+            display_name = (
+                name.split("_", 1)[1]
+                if name.startswith("pair") and "_" in name
+                else name
+            )
             label = (
-                name.replace("_", " ")
+                display_name.replace("_", " ")
                 + f": {val}{unit}"
                 + (" (LE)" if width > 1 and not name.endswith("_hex") else "")
             )
             if name + "_name" in fields:
                 label += " · " + str(fields[name + "_name"]).replace("_", " ")
                 used.add(name + "_name")
+            if name == "type_id" and "io_type" in fields:
+                label += " · " + describe(str(fields["io_type"]))
+                used.add("io_type")
             out = span(chunk, label, "field")
             if name == "code" and fields.get("description") == "Unknown Error":
                 out["coverage"] = "unknown"
-            if name in named_values and name + "_name" not in fields:
+            if name in unmapped:
                 out["coverage"] = "unknown"
             if name == "variable_percent" and chunk[0] > 100:
                 out["coverage"] = "unknown"

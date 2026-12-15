@@ -30,6 +30,80 @@ def annotated_native(message_id: int, payload: bytes) -> tuple[Tn4Frame, Span]:
 
 
 class AnnotationTests(unittest.TestCase):
+    def test_unmapped_words_codes_and_snow_keys_are_localized(self) -> None:
+        for mid, data, unknown in (
+            (0x2E7, "7500013c", [2]),
+            (0x2E7, "75000203", [2]),
+            (0x2E7, "7500033c00", []),
+            (0x2E7, "030001ff", [2]),
+            (0x2E7, "14000207", [2]),
+            (0x2E7, "0f0001ff", [2]),
+            (0x17F, "09021999", [3]),
+            (0x17F, "0701ff", []),
+            (0x17E, "09029934ab190400", [2, 3]),
+            (0x17E, "0901199900", [3]),
+            (0x17E, "09011bff04", [3]),
+            (0x17E, "09012affff", []),
+            (0x38F, "060100", [0]),
+        ):
+            with self.subTest(mid=mid, data=data):
+                frame, payload = annotated_native(mid, bytes.fromhex(data))
+                parts = payload["children"]
+                self.assertEqual(sum(p["size"] for p in parts), len(frame.body) - 4)
+                self.assertEqual(
+                    [i for i, p in enumerate(parts) if p.get("coverage") == "unknown"],
+                    unknown,
+                )
+                self.assertEqual(
+                    tn4_quality(frame, frame.decoded, payload).quality,
+                    "partial" if unknown else "good",
+                )
+
+    def test_snow_flags_and_inactive_substate(self) -> None:
+        for high, quality in (("02", "good"), ("06", "partial")):
+            frame, payload = annotated_native(
+                0x17E, bytes.fromhex(f"09022109{high}1b0201")
+            )
+            parts = payload["children"]
+            self.assertEqual(
+                tn4_quality(frame, frame.decoded, payload).quality, quality
+            )
+            self.assertEqual([p["size"] for p in parts], [1] * 8)
+            self.assertEqual(parts[3]["bits"][4]["label"].lower(), "drift")
+            self.assertEqual(parts[3]["bits"][4]["meaning"], "1")
+            self.assertEqual(parts[4]["bits"][1]["meaning"], "1")
+            self.assertIn("inactive", parts[6]["label"])
+            self.assertIn("off", parts[7]["label"])
+            self.assertNotIn("running", parts[6]["label"].lower())
+
+    def test_annotated_outputs_and_io_temperature(self) -> None:
+        for mid, body, label, meanings in (
+            (0x36F, "00402000060900c0", "Outputs", ["disabled", "on"]),
+            (0x367, "01c600", "Demand", ["purge", "maximum"]),
+            (0x25F, "0c00000000", "Fan status", ["unavailable", "off"]),
+        ):
+            _, payload = annotated_native(mid, bytes.fromhex(body))
+            bits = next(p["bits"] for p in payload["children"] if p["label"] == label)
+            for meaning in meanings:
+                self.assertIn(meaning, [b.get("meaning", "").lower() for b in bits])
+        _, payload = annotated_native(0x1F3, bytes.fromhex("010204050006"))
+        self.assertIn("68.6", payload["children"][-1]["label"])
+
+    def test_invalid_trailer_does_not_create_an_endpoint(self) -> None:
+        for kind in (1, 0xD0):
+            gw = Gateway(ENDPOINT)
+            gw._wire(
+                Packet(kind, bytes.fromhex("0402000000004f380089180000d28e2f")),
+                False,
+                literal_header=kind == 1,
+            )
+            event = gw.feed.events[-1]
+            self.assertEqual(event["quality"], "error")
+            self.assertIn("EOF bit 7", event["reason"])
+            self.assertTrue(event["fields"]["ack_sampled"])
+            self.assertFalse(event.get("peer"))
+            self.assertFalse(event.get("endpoints"))
+
     def test_semantic_coverage_does_not_depend_on_display_labels(self) -> None:
         for message_id, wire, quality in (
             (0x2E7, "00 00 07 03 02 01", "good"),
