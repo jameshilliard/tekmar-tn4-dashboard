@@ -233,7 +233,7 @@ class Gateway(FrameRenderer):
         while True:
             if (
                 expected_mode == BridgeMode.NORMAL
-                and "subscription_claims" in self.feed.status.get("features", ())
+                and "normal_subscriptions" in self.feed.status.get("features", ())
             ):
                 current = data(await manager.subscriptions())
                 if current != self.feed.status.get("subscriptions"):
@@ -308,6 +308,7 @@ class Gateway(FrameRenderer):
     async def _watch_clients(self, clients: ClientPresence) -> None:
         try:
             async for peers in clients.updates():
+                self.feed.status["requested_streams"] = data(clients.requested)
                 # A u64 connection ID must not pass through a JavaScript Number.
                 self.feed.status["link_clients"] = [
                     {
@@ -323,6 +324,7 @@ class Gateway(FrameRenderer):
                 self.feed.wake()
         finally:
             self.feed.status.pop("link_clients", None)
+            self.feed.status.pop("requested_streams", None)
             self.feed.status.pop("subscriptions", None)
             self.feed.wake()
 
@@ -332,7 +334,7 @@ class Gateway(FrameRenderer):
         manager = BridgeManagement(client)
         if client.clients is not None:
             # The tHA inventory follows stock reports as well as the MCU
-            # directories. Protect reporting without changing its boot state.
+            # directories. Announce that need without changing the boot state.
             await stack.enter_async_context(
                 client.clients.require(Subscriptions(reporting=True))
             )

@@ -14,7 +14,6 @@ from tekmar_tn4 import (
     Packet,
     ProtocolError,
     Subscriptions,
-    SubscriptionState,
     Tn4Address,
     Tn4Frame,
     Tn4Message,
@@ -446,10 +445,9 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
     if message.method_id == BridgeMethod.NORMAL_SUBSCRIPTIONS:
         if message.service is TrpcService.REQUEST and not message.extra:
             return result
-        snapshot = SubscriptionState.decode(message.extra)
+        snapshot = Subscriptions.decode(message.extra)
         if message.service is TrpcService.RESPONSE_REQUEST and snapshot:
-            result.extend(_stream_spans(snapshot.active, "Enabled"))
-            result.extend(_stream_spans(snapshot.required, "Required"))
+            result.extend(_stream_spans(snapshot, "Enabled"))
         else:
             result[1]["coverage"] = "unknown"
             if message.extra:

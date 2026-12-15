@@ -107,13 +107,14 @@ class FeedTests(unittest.TestCase):
             bad = TrpcPacket.from_bytes(packet.data[:11])
             self.assertEqual(trpc_view(bad.to_packet(), bad)[2], "partial")
 
-    def test_subscription_snapshot_distinguishes_enabled_and_claimed(self) -> None:
-        msg = TrpcPacket.from_bytes(bytes.fromhex("04 1cf04b54 1f1f3f 060120"))
+    def test_subscription_snapshot_only_contains_enabled_streams(self) -> None:
+        msg = TrpcPacket.from_bytes(bytes.fromhex("04 1cf04b54 1f1f3f"))
         parts = trpc_spans(msg.to_packet(), msg)
-        self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 1, 1, 1, 1])
+        self.assertEqual([p["size"] for p in parts], [1, 4, 1, 1, 1])
         self.assertIn("Enabled", parts[2]["label"])
-        self.assertEqual(parts[5]["label"], "Required: Blocks, Status")
-        self.assertEqual(parts[7]["label"], "Required Errors: Gateway")
+        self.assertIn("Gateway", parts[4]["label"])
+        extra = TrpcPacket.from_bytes(bytes.fromhex("04 1cf04b54 1f1f3f 060120"))
+        self.assertEqual(trpc_view(extra.to_packet(), extra)[2], "partial")
 
     def test_thermostat_card_retains_independently_reported_channels(self) -> None:
         feed = Feed()

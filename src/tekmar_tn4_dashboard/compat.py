@@ -9,6 +9,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from time import monotonic, time
 from typing import Any
 
@@ -16,6 +17,7 @@ from tekmar_tn4 import (
     DEVICE_FEATURES,
     DeviceKind,
     Packet,
+    SubscriptionConflictError,
     TekmarError,
     TekmarTn4Client,
     TrpcMethod,
@@ -361,17 +363,25 @@ class Compatibility:
             if self.client is not client:
                 raise ConnectionError("Normal gateway connection ended")
             service = TrpcService(packet.data[0])
-            peer.trace.request(packet)
-            self.changed()
             if method is TrpcMethod.DEVICE_INVENTORY and service is TrpcService.REQUEST:
+                peer.trace.request(packet)
+                self.changed()
                 # This exact two-byte request uses the session's serialized walk.
                 # Its original RX packets (including the sentinel) go through publish.
                 await client.get_inventory_addresses(
                     start_address=int.from_bytes(packet.data[5:], "little"), timeout=30
                 )
             else:
-                async with asyncio.timeout(30):
-                    await client.write_packet(packet)
+                try:
+                    async with asyncio.timeout(30):
+                        await client.write_packet(
+                            packet, on_sending=partial(peer.trace.request, packet)
+                        )
+                except SubscriptionConflictError:
+                    peer.info.filtered += 1
+                    peer.trace.record("filtered", packet)
+                    self.changed()
+                    continue
             peer.info.received += 1
             peer.info.last_request = service.name + " " + method.name
             self.changed()

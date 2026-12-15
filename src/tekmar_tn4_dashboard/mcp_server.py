@@ -148,8 +148,9 @@ def diagnostics_server(
         presence.evicted_rows counts reclaimed blocks, cache_evictions whole
         devices. Capacity eviction alone does not establish a disconnect.
         alias_groups counts endpoints with confirmed alternate paths, not devices.
-        subscriptions.active and required are the MCU's enabled streams and
-        union of client claims. link_clients lists recent announcements with
+        subscriptions is the MCU's enabled selection. requested_streams combines
+        this dashboard's needs with recent announcements, not a gateway lock.
+        A peer may be missing or late. link_clients lists those sessions with
         each session's wants; trace_mask and error_mask use bit n for bus n,
         and bit 5 for gateway errors. A missing announcement is not a release.
         Compare recent read-discovered slot differences by block, route and
@@ -178,6 +179,7 @@ def diagnostics_server(
             "status_cache",
             "presence",
             "subscriptions",
+            "requested_streams",
             "link_clients",
         )
         return {

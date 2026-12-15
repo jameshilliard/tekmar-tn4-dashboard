@@ -1,8 +1,9 @@
 import asyncio
 import unittest
 from contextlib import suppress
+from unittest.mock import patch
 
-from tekmar_tn4 import NullTransport, Packet, TekmarTn4Client
+from tekmar_tn4 import NullTransport, Packet, SubscriptionConflictError, TekmarTn4Client
 
 from tekmar_tn4_dashboard.client_trace import Hint
 from tekmar_tn4_dashboard.compat import Compatibility, supported
@@ -81,6 +82,28 @@ class CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [r["requests"] for r in inventory[1:]], [(inventory[0]["seq"],)] * 2
         )
+
+    async def test_blocked_stop_does_not_disconnect_or_leave_a_reply_hint(self) -> None:
+        reader, writer = await self.connect()
+        send = self.client.write_packet
+
+        async def checked(p, *, on_sending):
+            if p == packet("06000f01000000"):
+                raise SubscriptionConflictError("Still needed")
+            await send(p, on_sending=on_sending)
+
+        with patch.object(self.client, "write_packet", checked):
+            writer.write(b"06000f01000000\n06018f0100000000\n")
+            self.assertEqual(await self.wire.tx.get(), packet("06018f0100000000"))
+        self.wire.queue_packet(packet("06048f0100000300"))
+        self.assertEqual(await reader.readline(), b"06048F0100000300\n")
+        (info,) = self.server.snapshot()["active"]
+        self.assertEqual((info["filtered"], info["received"]), (1, 1))
+        trace = self.server.traces[info["id"]]
+        self.assertFalse(trace.pending)
+        blocked, request, reply = trace.read(0)["events"]
+        self.assertEqual(blocked["direction"], "filtered")
+        self.assertEqual(reply["requests"], (request["seq"],))
 
     async def test_simultaneous_identical_reads_have_only_local_ambiguous_hints(
         self,

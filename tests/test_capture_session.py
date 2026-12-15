@@ -19,7 +19,6 @@ from tekmar_tn4 import (
     Packet,
     PanelState,
     Subscriptions,
-    SubscriptionState,
     TekmarTn4Client,
 )
 from tekmar_tn4.normal_trace import NormalTraceState
@@ -103,7 +102,7 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
             yield (local,)
             await asyncio.Future()
 
-        clients = Mock(updates=updates)
+        clients = Mock(updates=updates, requested=local.wants)
         wake = gateway.feed.changed
         task = asyncio.create_task(gateway._watch_clients(clients))
         try:
@@ -113,6 +112,9 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(first["application"], "tekmarshark")
                 self.assertTrue(first["local"])
                 self.assertEqual(first["wants"]["trace_mask"], 3)
+                self.assertEqual(
+                    gateway.feed.status["requested_streams"]["trace_mask"], 3
+                )
                 self.assertFalse(second["wants"]["trace_mask"])
                 self.assertEqual(second["id"], "ffffffffffffffff")
                 self.assertEqual(second["version"], "2.0")
@@ -125,6 +127,7 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
         self.assertNotIn("link_clients", gateway.feed.snapshot()["status"])
+        self.assertNotIn("requested_streams", gateway.feed.status)
 
     async def test_raw_panel_read_uses_the_active_stream(self):
         gateway = Gateway(ENDPOINT, mode="raw")
@@ -244,10 +247,9 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
             sources = frozenset(gateway.error_sources)
             gateway.error_sources = (gateway.error_sources[0],)
             manager = AsyncMock()
-            gateway.feed.status["features"] = ["subscription_claims"]
-            manager.subscriptions.return_value = SubscriptionState(
-                Subscriptions(reporting=True, trace_mask=31),
-                Subscriptions(trace_mask=2),
+            gateway.feed.status["features"] = ["normal_subscriptions"]
+            manager.subscriptions.return_value = Subscriptions(
+                reporting=True, trace_mask=31
             )
             gateway.diagnostics = manager.error_reporting
             mask = 31  # Other listeners are monitoring additional ports.
@@ -266,8 +268,8 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
                 await gateway._watch_capture(manager, traced=True)
             self.assertEqual(manager.trace_state.await_count, 2)
             streams = gateway.feed.status["subscriptions"]
-            self.assertEqual(streams["active"]["trace_mask"], 31)
-            self.assertEqual(streams["required"]["trace_mask"], 2)
+            self.assertEqual(streams["trace_mask"], 31)
+            self.assertNotIn("requested_streams", gateway.feed.status)
             self.assertEqual(gateway.feed.status["connection"], "offline")
             self.assertFalse(
                 gateway.feed.status["trace"] or gateway.feed.status["errors"]

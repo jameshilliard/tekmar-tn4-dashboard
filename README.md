@@ -80,8 +80,10 @@ known the listener passes only the methods the upstream device class handles.
 For example, thermostat temperatures and setback events pass unchanged, but
 snow control setback events stay in the gateway trace; forwarding even an
 unavailable value to that class can terminate the upstream receive loop.
-Supported requests and updates are forwarded, not answered from a cache. ReportingState
-and SetbackEnable are real, shared gateway settings. Native frames, custom
+Supported requests and updates are forwarded, not answered from a cache.
+ReportingState and SetbackEnable are shared gateway settings. A stop that
+conflicts with a known client request is filtered without closing the
+connection or fabricating a reply. Native frames, custom
 methods and diagnostic packets remain available to the dashboard only.
 Entering Raw mode, losing the gateway or running an exclusive operation
 disconnects these clients; no buffered command is replayed on reconnect.
@@ -93,14 +95,16 @@ requests. A clean departure removes the row; silent sessions expire after
 90 seconds. A missing row does not prove the link is exclusive.
 
 **MCU enabled** shows which Normal streams are actually on. **Clients
-require** is the gateway's union of unexpired requests; the table shows
-each participating session's requests. Numbers after Trace and Errors
-are bus numbers; GW means gateway errors. A request protects a stream
-against conflicting stops, but does not start it or turn it off on
-release. The dashboard protects stock inventory reporting, but does
-not override the gateway's reporting switch. The passive MCP
-`network_status` exposes the latest snapshot
-and roster without sending a request.
+request** combines this dashboard's needs with recent peer announcements.
+The MCU stores no per-client subscriptions. Numbers after Trace and Errors
+are bus numbers; GW means gateway errors. Advertising a need neither starts
+the stream nor stops it on release. The dashboard requests stock inventory
+reporting without overriding the gateway's reporting switch.
+
+Cooperating clients ask peers before disabling streams, but a missed reply
+or simultaneous change can still interfere. This is not a lock. The passive
+MCP `network_status` exposes the latest selection, requests and roster
+without sending a request.
 
 Use one designated updater. On a coordinated firmware handoff, tekmarshark
 stops sending and waits for the updater's verified completion or five full
@@ -184,7 +188,7 @@ The dashboard checks the gateway's capture configuration every 15 seconds.
 If a gateway restarts without disconnecting its serial adapter, the dashboard
 reconnects and restores its selected trace and error subscriptions. These
 checks read the gateway itself; an idle field bus does not trigger a reconnect.
-On a shared TCP connection the dashboard adds its requested sources to the
+On both serial and TCP the dashboard adds its requested sources to the
 gateway's existing selection. Extra sources from other clients do not trigger
 a reconnect. Disconnecting leaves the shared subscriptions in place.
 

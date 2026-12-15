@@ -362,7 +362,7 @@ function render({skipMonitor = false} = {}) {
     return;
   }
   if (page === "clients") {
-    renderClients(state.clients, online, st.link_clients, st.subscriptions);
+    renderClients(state.clients, online, st.link_clients, st.subscriptions, st.requested_streams);
     return;
   }
   if (page === "operations") {
@@ -1138,13 +1138,13 @@ function streamLabels(streams) {
   else for (const label of labels) list.append(el("span", label));
   return list;
 }
-function renderClients(c, online, clients, subscriptions) {
+function renderClients(c, online, clients, subscriptions, requested) {
   const peers = online ? clients : null;
   const streams = $("#gateway-streams");
   streams.hidden = !online || !subscriptions;
   if (!streams.hidden) streams.replaceChildren(
-    el("strong", "MCU enabled"), streamLabels(subscriptions.active),
-    el("strong", "Clients require"), streamLabels(subscriptions.required),
+    el("strong", "MCU enabled"), streamLabels(subscriptions),
+    el("strong", "Clients request"), streamLabels(requested),
   );
   const count = $("#link-client-count");
   count.textContent = peers ? number(peers.length) : "–";
