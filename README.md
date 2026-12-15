@@ -115,7 +115,7 @@ and replies shared by other clients are shown as such.
 
 ## Wiring
 
-Open **Wiring** (`/#wiring`) to see the gateway's tN4 terminal pairs,
+Open **Wiring** (`/#wiring`) to see one line per gateway tN4 pair,
 reported sources and, on the 485, the three local alert inputs. Select a
 bus to isolate it. Open a source for its existing device or peer details.
 Download produces a standalone SVG of the selected view, including addresses,
@@ -128,6 +128,13 @@ addresses, not individual boxes: one reset control can announce both boiler
 and mixing loops. Loop labels apply only to the reporting source's own subnet.
 Without a presence directory, trace sources stay separate. A stock inventory
 can identify a tHA address without supplying a tN4 node.
+
+The [402 controller drawing, p. 11](https://www.watts.com/dfsmedia/0533dbba17714b1ab581ab07a4cbb521/42871-source/638820695660000000/402-d-06.pdf#page=11)
+labels the upper pair **Mix Exp.** and the lower **Boil Exp.** Wiring draws
+one inferred housing when matching 402 masters announce the same unopposed
+boiler and mixing loops and both are received on each other's primary bus.
+Each port still opens its own address. Hover for the gateway terminal
+numbers. Extra RX paths appear on the socket, not as additional cables.
 
 This is a passive network schematic, not an installation drawing. Tap order
 and colors are diagram conventions. No mapped paths does not mean disconnected.
@@ -274,7 +281,7 @@ settings, or update firmware.
 | Tool | Use |
 | --- | --- |
 | `network_status` | Check gateway mode, connection, capture settings and retained trace coverage. |
-| `wiring_diagram` | Read the same map as Wiring: terminal pairs, primary and alternate receive buses, controller loop labels and local alert inputs. |
+| `wiring_diagram` | Read the same map as Wiring: terminal pairs, primary and alternate receive buses, inferred controller groups, expansion ports and local alert inputs. |
 | `bus_timeline` | Compare per-port RX, TX outcomes, invalid frames and capture loss across a time window. |
 | `trace_search` | Filter and page through tN4, tRPC and diagnostic records by time, port, device, or message. |
 | `trace_frame` | Retrieve one record's decoded fields, endpoints and hex. Request the wire diagram separately for recent frames. |

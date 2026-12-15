@@ -197,7 +197,11 @@ def diagnostics_server(
         names other MCU-confirmed RX paths, not extra devices. Trace lists
         individual RX paths without merging; inventory only identifies a tHA
         address and port. master_loop labels the sender's own announced subnet,
-        not the gateway connector. Use key with device_state for peer details.
+        not the gateway connector. For a 402, expansion is the likely printed
+        port label for that loop (C to C and tN4 to tN4). inferred_controllers
+        groups source keys in top-to-bottom connector order where both masters
+        agree and reception is reciprocal. This is a diagram inference, not
+        a serial number or a wiring test. Use each key with device_state.
         Alerts are separate gateway inputs; null means unknown. No RX does not
         prove an empty bus. Physical cable order, expanders, conductor colors
         and the number of enclosures cannot be inferred from these routes.

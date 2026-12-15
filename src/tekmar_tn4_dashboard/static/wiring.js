@@ -2,7 +2,7 @@ import { temperatureText } from "./temperature.js";
 
 // Presentation colors distinguish buses, not the insulation on a real cable.
 const colors = ["#086bad", "#018265", "#854ab9", "#ae5418", "#b23669"];
-const ink = "#1b302c", muted = "#526760", common = "#687a83";
+const ink = "#1b302c", muted = "#526760";
 const paper = "#fcfdfc", edge = "#cfdbd5";
 const mono = "ui-monospace, Consolas, monospace";
 const ns = "http://www.w3.org/2000/svg";
@@ -54,31 +54,42 @@ function family(source) {
   }
 }
 
-// Both conductors tap the same bus. A small break at the crossing keeps
-// a C tap visually distinct from a junction on the tN4 line.
-function tap(parent, x, y, color, secondary) {
-  wire(parent, `M${x + 6} ${y + 9}v10`, paper, false, 6);
-  for (const [tx, ty, stroke] of [[x + 6, y, common], [x - 6, y + 14, color]]) {
-    wire(parent, `M${tx} ${ty}V${y + 33}`, stroke, secondary);
-    dot(parent, tx, ty, 3, stroke);
-  }
+function terminals(bus, expansion) {
+  if (bus.common_terminal == null) return bus.label;
+  const to = label => expansion ? " → " + expansion + " " + label : "";
+  return bus.label + ": " + bus.common_terminal + " C" + to("C") +
+    " · " + bus.tn4_terminal + " tN4" + to("tN4");
+}
+
+function linkSource(g, name, source, port, open) {
+  g.setAttribute("role", "button");
+  g.setAttribute("tabindex", "0");
+  g.setAttribute("aria-label", name);
+  g.dataset.source = source.key;
+  g.dataset.port = port;
+  draw(g, "title", {}, name);
+  g.onclick = () => open(source);
+  g.onkeydown = e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      open(source);
+    }
+  };
 }
 
 function drawSource(parent, x, y, bus, source, wide, open) {
   const secondary = source.port !== bus.port;
-  tap(parent, x, y, colors[bus.port], secondary);
+  wire(parent, `M${x} ${y}v26`, colors[bus.port], secondary);
+  dot(parent, x, y, 3, colors[bus.port]);
   const addr = address(source);
   const name = [
     source.model && "tekmar " + source.model, family(source), source.master_loop, source.software_version,
     source.address != null && "tHA " + source.address, addr,
-    "Primary bus " + source.port,
+    secondary ? "Primary bus " + source.port : terminals(bus, source.expansion),
     source.also_received_on.length && "Also received on " + source.also_received_on.join(", "),
   ].filter(Boolean).join(" · ");
-  const g = draw(parent, "g", {
-    transform: `translate(${x},${y + 33})`, role: "button", tabindex: "0",
-    "aria-label": name, "data-source": source.key,
-  });
-  draw(g, "title", {}, name);
+  const g = draw(parent, "g", { transform: `translate(${x},${y + 26})` });
+  linkSource(g, name, source, bus.port, open);
   box(g, -41, -4, wide ? 215 : 82, 102, "transparent");
   const thermo = source.family === "thermostat";
   const w = thermo ? 64 : 78;
@@ -87,7 +98,7 @@ function drawSource(parent, x, y, bus, source, wide, open) {
   if (secondary) face.setAttribute("stroke-dasharray", "4 2");
   label(g, 0, 15, source.model || "tN4", 12, ink, 750, "middle");
   box(g, 4 - w/2, 20, w - 8, 21, thermo ? "#d8e8d0" : "#d2e6ee", "#a3b6ac", 2);
-  const screen = source.master_loop || (thermo ? "--" : family(source));
+  const screen = source.expansion || source.master_loop || (thermo ? "--" : family(source));
   const lcd = label(g, 0, 34, screen, thermo ? 12 : 10, "#204336", 650, "middle");
   if (thermo) lcd.setAttribute("data-reading", source.key);
   if (thermo) {
@@ -106,61 +117,61 @@ function drawSource(parent, x, y, bus, source, wide, open) {
     if (source.also_received_on.length)
       label(g, 52, 51, "RX buses " + [source.port, ...source.also_received_on].join(", "), 11, colors[bus.port], 600);
   }
-  g.onclick = () => open(source);
-  g.onkeydown = e => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      open(source);
-    }
-  };
 }
 
-function drawBus(parent, bus, rows, y, panel, pitch, open) {
-  const color = colors[bus.port], pin = panel - 14;
+function drawBus(parent, bus, entries, total, y, panel, width, groups, open) {
+  const color = colors[bus.port], pin = panel - 8;
   const group = draw(parent, "g", { "data-bus": bus.port });
   const top = y - 21;
-  const height = rows.length ? rows.length * rowHeight : 61;
+  const compact = width < 540;
+  // A shared controller occupies the final row only. Earlier rows can use
+  // the full width, except for leads passing through an intermediate bus.
+  let start = panel + 12;
+  let tail = start;
+  for (const g of groups) {
+    if (bus.port > g.top && bus.port < g.bottom) start = g.right;
+    if (bus.port === g.top) tail = g.right;
+  }
+  tail = Math.max(start, tail);
+  const capacity = x => Math.max(1, Math.floor((width - x) / (compact ? 86 : 104)));
+  const before = Math.ceil(Math.max(0, entries.length - capacity(tail)) / capacity(start));
+  const lines = before + 1;
+  const height = total ? lines * rowHeight : 58;
   box(group, 0, top, panel, height, "#edf2ef", edge);
-  box(group, 0, top, 5, height, color);
-  label(group, 12, y - 3, bus.label, panel < 150 ? 12 : 14, color, 750);
-  const total = rows.flat().length;
-  label(group, 14, y + 16, total + (total === 1 ? " path" : " paths"), 11, muted);
+  box(group, 0, top, 4, height, color);
+  label(group, 10, y + 4, bus.label, compact ? 11 : 14, color, 750);
+  label(group, 10, y + 24, total + (total === 1 ? " path" : " paths"), 11, muted);
   if (total) {
-    const count = label(group, 14, y + 50, "", 11, muted);
+    const count = label(group, 10, y + 42, "", compact ? 10 : 11, muted);
     count.setAttribute("data-count", bus.port);
     count.setAttribute("font-family", mono);
   }
-  box(group, pin - 54, y - 12, 67, 40, "#d7e0dc", "#b3c2bb", 3);
-  const terminals = [
-    ["C" + bus.port, bus.common_terminal, common],
-    ["tN4", bus.tn4_terminal, color],
-  ];
-  const start = panel + 30;
-  const wide = pitch >= widePitch;
-  const tapX = i => Math.round(start + i * pitch + (wide ? 51 : pitch / 2));
-  for (const [i, [signal, terminal, stroke]] of terminals.entries()) {
-    const ty = y + i * 14;
-    label(group, pin - 49, ty + 4, signal, 10, ink, 650);
-    label(group, pin - 11, ty + 4, terminal ?? "?", 11, ink, 750, "end");
-    if (rows.length) {
-      const trunk = start - (i ? 16 : 6);
-      wire(group, `M${pin} ${ty}H${trunk}v${(rows.length - 1) * rowHeight}`, stroke);
-      for (const [index, row] of rows.entries()) {
-        const end = tapX(row.length - 1) + (i ? -6 : 6);
-        const lineY = ty + index * rowHeight;
-        if (i && index < rows.length - 1)
-          wire(group, `M${start - 6} ${lineY - 4}v8`, paper, false, 6);
-        wire(group, `M${trunk} ${lineY}H${end}`, stroke);
-      }
-    }
-    screw(group, pin, ty);
+  const connector = draw(group, "g", {});
+  draw(connector, "title", {}, terminals(bus));
+  dot(connector, pin, y, 7, color);
+  dot(connector, pin, y, 3, "white");
+  const trunk = panel + 6;
+  const last = y + before * rowHeight;
+  if (total) wire(group, `M${pin + 6} ${y}H${trunk}V${last}`, color);
+  else label(group, start, y + 5, "No mapped paths", width - start < 110 ? 9 : 12, muted);
+  const tailSize = Math.min(capacity(tail), Math.floor(entries.length / lines));
+  const rest = entries.length - tailSize;
+  const columns = before ? Math.ceil(rest / before) : tailSize;
+  let offset = 0;
+  for (let i = 0; i < lines && offset < entries.length; i++) {
+    const line = y + i * rowHeight;
+    const end = i === before ? entries.length : Math.ceil((i + 1) * rest / before);
+    const x = i === before ? tail : start;
+    const room = (width - x) / (x === start ? columns : tailSize);
+    const wide = room >= widePitch;
+    const pitch = Math.min(room, wide ? 288 : 150);
+    const tapX = j => Math.round(x + j * pitch + (wide ? 51 : pitch / 2));
+    wire(group, `M${trunk} ${line}H${tapX(end - offset - 1)}`, color);
+    for (let j = offset; j < end; j++)
+      drawSource(group, tapX(j - offset), line, bus, entries[j], wide, open);
+    offset = end;
   }
-  if (!total) label(group, start, y + 12, "No mapped paths", 12, muted);
-  for (const [index, row] of rows.entries()) {
-    for (const [column, source] of row.entries())
-      drawSource(group, tapX(column), y + index * rowHeight, bus, source, wide, open);
-  }
-  return height;
+  return { first: y, last, height };
 }
 
 function drawAlerts(svg, alerts, width, y) {
@@ -179,10 +190,75 @@ function drawAlerts(svg, alerts, width, y) {
   }
 }
 
+// A single enclosure has two independent source keys. Draw the taps on the
+// last line of the upper bus and the first line of the lower bus, even when
+// the source rows wrap. Only the selected primary bus gets a physical line.
+function drawController(svg, group, buses, lines, lane, panel, all, open) {
+  const {ends, x, top} = group;
+  const y = lines.get(top).last + 9;
+  const width = lane - 35;
+  const body = draw(svg, "g", {"data-controller": ends[0].model});
+  box(body, x, y, width, 112, "#e4ece8", "#75867e", 5);
+  label(body, x + 8, y + 17, ends[0].model, 14, ink, 750);
+  label(body, x + width - 8, y + 16, ends[0].software_version, 11, muted, 600, "end");
+  for (const [i, source] of ends.entries()) {
+    const bus = buses.find(b => b.port === source.port);
+    const line = lines.get(source.port);
+    const extra = source.also_received_on;
+    const alternate = !line && all && extra.includes(top);
+    const color = colors[source.port];
+    const cy = y + 43 + i * 42;
+    const pin = x + width;
+    if (line) {
+      const joint = pin + (i ? 21 : 10);
+      const ty = source.port === top ? line.last : line.first;
+      wire(body, `M${panel + 6} ${ty}H${joint}`, color);
+      const lead = `M${pin} ${cy}H${joint}V${ty}`;
+      // Crossing the other expansion lead is not a junction.
+      wire(body, lead, paper, false, 6);
+      wire(body, lead, color);
+      dot(body, joint, ty, 3, color);
+    }
+    const g = draw(body, "g", {opacity: line || alternate ? 1 : 0.48});
+    if (line || alternate) {
+      const name = [
+        "tekmar " + source.model, source.master_loop, address(source),
+        terminals(bus, source.expansion), "Also received on " + extra.join(", "),
+      ].join(" · ");
+      linkSource(g, name, source, alternate ? top : source.port, open);
+    }
+    const socket = box(g, x + 4, cy - 19, width - 8, 38, "white", color, 3);
+    socket.classList.add("housing");
+    if (alternate) socket.setAttribute("stroke-dasharray", "4 2");
+    label(g, x + 9, cy - 4, source.expansion, 11, color, 750);
+    label(g, pin - 10, cy - 4, "B" + source.port, 11, color, 700, "end");
+    label(g, x + 9, cy + 11, address(source), 10, muted).setAttribute("font-family", mono);
+    if (all) {
+      const rx = extra.length === 1 ? "+RX B" + extra[0] : "+" + extra.length + " RX";
+      label(g, pin - 10, cy + 11, rx, 10, muted, 600, "end");
+    } else if (width >= 120) {
+      label(g, pin - 10, cy + 11, source.master_loop, 10, muted, 600, "end");
+    }
+    dot(g, pin, cy, 4, color);
+  }
+}
+
 function diagram(map, port, all, width, open) {
-  const panel = width < 540 ? 140 : 172;
-  const room = width - panel - 30;
-  const columns = Math.max(1, Math.floor(room / (width < 540 ? 86 : 104)));
+  const compact = width < 540;
+  const panel = compact ? 78 : 126;
+  const lane = compact ? 132 : 174;
+  const groups = [];
+  const grouped = new Set();
+  for (const keys of map.inferred_controllers) {
+    const ends = keys.map(key => map.sources.find(s => s.key === key));
+    if (port !== "" && !ends.some(s => s.port === Number(port) ||
+        (all && s.also_received_on.includes(Number(port))))) continue;
+    const ports = port === "" ? ends.map(s => s.port) : [Number(port)];
+    const x = panel + 12 + groups.length * lane;
+    groups.push({ends, x, right: x + lane, top: Math.min(...ports), bottom: Math.max(...ports)});
+    for (const key of keys) grouped.add(key);
+  }
+  width = Math.max(width, panel + 12 + groups.length * lane + 86);
   const svg = draw(null, "svg", {
     width, "font-family": "system-ui,sans-serif", role: "group",
     "aria-label": "tN4 gateway terminal and route diagram",
@@ -193,30 +269,31 @@ function diagram(map, port, all, width, open) {
   box(svg, 0, 0, "100%", "100%", paper);
   box(svg, 0, 0, "100%", "100%", "url(#wiring-grid)");
   box(svg, 0, 0, panel, 65, "#213934");
-  label(svg, 14, 27, "tekmar " + (map.model ?? "tN4"), 17, "white", 650);
-  label(svg, 14, 47, "tN4 gateway", 12, "#bfdfd1");
+  label(svg, 10, 27, compact ? "tekmar" : "tekmar " + (map.model ?? "tN4"), 16, "white", 650);
+  label(svg, 10, 47, compact ? (map.model ?? "tN4") : "tN4 gateway", 13, "#bfdfd1", 650);
   const title = {presence: "MCU presence", inventory: "tHA inventory", trace: "Trace sources"}[map.basis];
   label(svg, panel + 14, 26, title, 13, ink, 700);
   label(svg, panel + 14, 46, all ? "All RX paths" : "Primary paths", 12, muted);
-  if (width >= 680) {
+  if (width >= 600) {
     const x = panel + 175;
-    for (const [i, text] of ["Common (C)", "tN4", "Additional RX"].entries()) {
-      const px = x + [0, 124, 197][i];
-      wire(svg, `M${px} 33h22`, i ? colors[1] : common, i === 2);
+    for (const [i, text] of ["tN4 bus (C + tN4)", "Additional RX"].entries()) {
+      const px = x + 158 * i;
+      wire(svg, `M${px} 33h22`, colors[1], i === 1);
       label(svg, px + 29, 37, text, 12, muted);
     }
   }
   let y = 65;
+  const lines = new Map();
   for (const bus of map.buses) {
     if (port !== "" && bus.port !== Number(port)) continue;
     const entries = map.sources.filter(s => s.port === bus.port);
     if (all) entries.push(...map.sources.filter(s => s.also_received_on.includes(bus.port)));
-    const rows = [];
-    const across = entries.length ? Math.ceil(entries.length / Math.ceil(entries.length / columns)) : 1;
-    const pitch = Math.min(room / across, room / across >= widePitch ? 288 : 150);
-    for (let i = 0; i < entries.length; i += across) rows.push(entries.slice(i, i + across));
-    y += drawBus(svg, bus, rows, y + 21, panel, pitch, open);
+    const separate = entries.filter(s => !grouped.has(s.key));
+    const line = drawBus(svg, bus, separate, entries.length, y + 21, panel, width, groups, open);
+    lines.set(bus.port, line);
+    y += line.height;
   }
+  for (const g of groups) drawController(svg, g, map.buses, lines, lane, panel, all, open);
   if (port === "" && map.alerts.length) {
     drawAlerts(svg, map.alerts, width, y);
     y += 108;
@@ -308,14 +385,14 @@ export class Wiring {
       ? s.also_received_on.length : Number(s.also_received_on.includes(Number(port)))), 0);
     this.total.textContent = primary + (map.basis === "presence" ? " primary" : " mapped") +
       (extra ? " · " + extra + " additional RX" : "");
-    const focused = document.activeElement;
+    const focused = this.sheet.querySelector("[data-source]:focus");
     const svg = diagram(map, port, this.all, Math.max(270, this.width), this.open);
     this.sheet.replaceChildren(svg);
     this.refresh(svg);
     if (focused?.dataset.source) {
       const source = [...svg.querySelectorAll("[data-source]")].find(
         item => item.dataset.source === focused.dataset.source &&
-          item.parentNode.dataset.bus === focused.parentNode.dataset.bus);
+          item.dataset.port === focused.dataset.port);
       source?.focus({preventScroll:true});
     }
   }

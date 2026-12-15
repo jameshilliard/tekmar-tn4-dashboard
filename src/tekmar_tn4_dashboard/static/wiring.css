@@ -22,7 +22,7 @@
   border-block: 1px solid var(--line);
   min-height: 9rem;
 }
-#wiring-sheet svg { display: block; width: 100%; }
+#wiring-sheet svg { display: block; width: 100%; height: auto; }
 #wiring-sheet:not(:has(svg)) { padding: 16px; color: var(--muted); }
 #wiring-sheet [role=button] { cursor: pointer; outline: none; }
 #wiring-sheet [role=button]:is(:hover,:focus-visible) .housing {

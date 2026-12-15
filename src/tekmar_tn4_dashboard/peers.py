@@ -14,6 +14,7 @@ from tekmar_tn4 import (
     Tn4Path,
     Tn4State,
     TrpcPacket,
+    WaterSource,
 )
 from tekmar_tn4.protocol.tn4 import BlockKey
 
@@ -86,7 +87,7 @@ class Tn4Peer(SeenPeer):
     owner: UUID = field(default_factory=uuid4)
     identity: DeviceIdentity | None = None
     family: str | None = None
-    master_loop: str | None = None
+    water: WaterSource | None = None
     calling: bool | None = None
     block_version: int | None = None
     reports: dict[int, Tn4Message] = field(default_factory=dict)
@@ -125,11 +126,9 @@ class Tn4Peer(SeenPeer):
                 return "C"
         return None
 
-    def update_state(self, state: Tn4State, seq: int) -> None:
-        self.updated_seq = seq
-        self.identity = state.identity(self.path)
-        water = state.water_source(self.path)
-        self.master_loop = None
+    @property
+    def master_loop(self) -> str | None:
+        water = self.water
         if (
             water
             and water.announces_own_subnet
@@ -137,9 +136,15 @@ class Tn4Peer(SeenPeer):
             and loop.subnet == self.path.subnet
         ):
             if loop.kind is LoopKind.BOILER:
-                self.master_loop = "Boiler"
-            elif loop.mix_number is not None:
-                self.master_loop = f"Mix {loop.mix_number}"
+                return "Boiler"
+            if loop.mix_number is not None:
+                return f"Mix {loop.mix_number}"
+        return None
+
+    def update_state(self, state: Tn4State, seq: int) -> None:
+        self.updated_seq = seq
+        self.identity = state.identity(self.path)
+        self.water = state.water_source(self.path)
         product = self.identity.product if self.identity else None
         self.family = (
             product.family

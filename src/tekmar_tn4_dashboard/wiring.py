@@ -3,6 +3,7 @@
 from typing import TypedDict
 
 from tekmar_tn4 import Tn4Path
+from tekmar_tn4.water_topology import water_systems
 
 from .endpoints import tn4_key
 from .feed import Feed, Row
@@ -18,6 +19,7 @@ class Source(TypedDict):
     model: str | None
     family: str | None
     master_loop: str | None
+    expansion: str | None
     software_version: str | None
     also_received_on: list[int]
 
@@ -25,6 +27,14 @@ class Source(TypedDict):
 def _source(feed: Feed, path: Tn4Path, other_ports: list[int]) -> Source:
     key = tn4_key(path.port, path.subnet, path.node)
     peer = feed.tn4_peer(key)
+    loop = peer.master_loop if peer else None
+    # House Control 402, right-hand strip, D 402 p. 11.
+    expansion = None
+    if peer and peer.model == "402":
+        if loop == "Boiler":
+            expansion = "Boil Exp."
+        elif loop == "Mix 1":
+            expansion = "Mix Exp."
     return Source(
         key=key,
         port=path.port,
@@ -33,7 +43,8 @@ def _source(feed: Feed, path: Tn4Path, other_ports: list[int]) -> Source:
         address=path.address.tha_address(path.port),
         model=peer.model if peer else None,
         family=peer.family if peer else None,
-        master_loop=peer.master_loop if peer else None,
+        master_loop=loop,
+        expansion=expansion,
         software_version=peer.identity.software_version
         if peer and peer.identity
         else None,
@@ -67,12 +78,49 @@ def _sources(feed: Feed, ports: set[int]) -> tuple[str, list[Source]]:
             model=d.get("model"),
             family=d.get("family"),
             master_loop=None,
+            expansion=None,
             software_version=d.get("software_version"),
             also_received_on=[],
         )
         for d in feed.inventory.values()
         if d.get("port") in ports
     ]
+
+
+def _controllers(feed: Feed, sources: list[Source], ports: set[int]) -> list[list[str]]:
+    """Infer a shared 402 enclosure, never a shared path, identity or write target."""
+    if not ports or not any(s["expansion"] for s in sources):
+        return []
+    # Use the canonical paths only: an alternate RX copy isn't another master.
+    masters = {
+        (p.water.port, p.water.address): (p, s)
+        for s in sources
+        if (p := feed.tn4_peer(s["key"])) is not None and p.water is not None
+    }
+    water = (p.water for p, _ in masters.values() if p.water is not None)
+    groups = []
+    for system in water_systems(water, ports=ports):
+        # Both masters must independently announce the same two unambiguous
+        # slots. A shared subnet map or matching product alone isn't enough.
+        if len(system.subnets) != 2 or len(system.loops) != 2:
+            continue
+        boiler, mix = (loop.source for loop in system.loops)
+        if not boiler or not mix:
+            continue
+        a, first = masters[boiler.port, boiler.address]
+        b, second = masters[mix.port, mix.address]
+        if (
+            first["expansion"] == "Boil Exp."
+            and second["expansion"] == "Mix Exp."
+            and first["software_version"]
+            and a.identity == b.identity
+            and a.path.node == b.path.node
+            and a.path.port in second["also_received_on"]
+            and b.path.port in first["also_received_on"]
+        ):
+            # Match the upper and lower pairs on the face of the control.
+            groups.append([b.key, a.key])
+    return groups
 
 
 # Gateway terminal strips: IOM-T-482 p. 4 and 485_D p. 8. Never derive
@@ -121,6 +169,9 @@ def wiring_map(feed: Feed) -> Row:
             for port in sorted(ports)
         ],
         "sources": sources,
+        "inferred_controllers": (
+            _controllers(feed, sources, ports) if basis == "presence" else []
+        ),
         "alerts": [
             {
                 "input": i + 1,

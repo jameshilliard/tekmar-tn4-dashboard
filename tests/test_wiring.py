@@ -1,6 +1,7 @@
 import unittest
 
 from tekmar_tn4 import (
+    DeviceIdentity,
     DevicePresence,
     PresenceSnapshot,
     PresenceStats,
@@ -88,6 +89,45 @@ class WiringTests(unittest.TestCase):
         )
         self.feed.observe(master(0, 4, 31, b"\x06"))
         self.assertIsNone(wiring_map(self.feed)["sources"][0]["master_loop"])
+
+    def test_shared_control_requires_reciprocal_unopposed_master_paths(self) -> None:
+        paths = [Tn4Path(port, subnet, 31) for port, subnet in ((0, 4), (3, 7))]
+        peers = []
+        for path in paths:
+            key = self.feed.observe(
+                master(path.port, path.subnet, path.node, b"\x04\x07")
+            )
+            peer = self.feed.tn4_peer(key)
+            assert peer is not None
+            peer.identity = DeviceIdentity(103301, 1191, 1, 1)
+            peers.append(peer)
+
+        def present(path: Tn4Path) -> DevicePresence:
+            return DevicePresence(path, frozenset((0, 3)), 1)
+
+        self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
+        boiler, mix = map(present, paths)
+        self.feed.presence_update(
+            directory(boiler, DevicePresence(paths[1], frozenset((3,)), 1))
+        )
+        self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
+        self.feed.presence_update(directory(boiler, mix))
+        plan = wiring_map(self.feed)
+        self.assertEqual(plan["inferred_controllers"], [[peers[1].key, peers[0].key]])
+        self.assertEqual(
+            [s["expansion"] for s in plan["sources"]], ["Boil Exp.", "Mix Exp."]
+        )
+        self.assertEqual([s["port"] for s in plan["sources"]], [0, 3])
+        peers[1].identity = DeviceIdentity(103301, 1191, 2, 1)
+        self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
+        peers[1].identity = peers[0].identity
+        self.feed.observe(master(4, 4, 31, b"\x04\x07"))
+        self.feed.presence_update(
+            directory(
+                boiler, mix, DevicePresence(Tn4Path(4, 4, 31), frozenset((4,)), 1)
+            )
+        )
+        self.assertEqual(wiring_map(self.feed)["inferred_controllers"], [])
 
     def test_trace_has_no_implicit_aliases_or_targets(self) -> None:
         self.feed.status["mode"] = "raw"
