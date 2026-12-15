@@ -1166,7 +1166,7 @@ wheels = [
 [[package]]
 name = "tekmar-tn4"
 version = "0.1.0"
-source = { git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=fe1627a2b61b2a5566e52408403b53cec68bce40#fe1627a2b61b2a5566e52408403b53cec68bce40" }
+source = { git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=82b7f8f692aaa30be6400d7eb53f348f2a75e351#82b7f8f692aaa30be6400d7eb53f348f2a75e351" }
 
 [package.optional-dependencies]
 serial = [
@@ -1204,8 +1204,8 @@ requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
-    { name = "tekmar-tn4", git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=fe1627a2b61b2a5566e52408403b53cec68bce40" },
-    { name = "tekmar-tn4", extras = ["serial"], marker = "extra == 'serial'", git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=fe1627a2b61b2a5566e52408403b53cec68bce40" },
+    { name = "tekmar-tn4", git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=82b7f8f692aaa30be6400d7eb53f348f2a75e351" },
+    { name = "tekmar-tn4", extras = ["serial"], marker = "extra == 'serial'", git = "https://github.com/jameshilliard/tekmar-tn4.git?rev=82b7f8f692aaa30be6400d7eb53f348f2a75e351" },
     { name = "uvicorn", specifier = ">=0.32" },
     { name = "websockets", specifier = ">=14" },
 ]

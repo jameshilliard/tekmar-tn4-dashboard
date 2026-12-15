@@ -8,8 +8,9 @@ from tekmar_tn4.protocol.tn4.payloads import block_fields, control_words
 from tekmar_tn4.protocol.tn4.payloads.codec import SETBACK
 from tekmar_tn4.protocol.tn4.payloads.layouts import (
     BLOCK_SELECTORS,
-    FIXED_BLOCKS,
     SETPOINT_FIELDS,
+    LinkCounterBlock,
+    fixed_block_layout,
 )
 from tekmar_tn4.protocol.tn4.payloads.observations import IDENTITY_FIELDS
 from tekmar_tn4.protocol.tn4.payloads.thermostat import HUMIDITY_STATUS
@@ -225,7 +226,7 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
         flags("Locks", ("Access lock", 1), ("Address lock", 1), ("Reserved", 6)),
     ),
     "SecureGatewayAccess": (
-        flags("Access", ("Request", 1), ("Open", 1), ("Unmapped", 6)),
+        flags("Access", ("Request", 1), ("Access open", 1), ("Reserved", 6)),
     ),
     "SetpointRemoteEnable": ("group_id", "enable"),
     "SceneReport": ("scene", ("duration_minutes", 2)),
@@ -298,9 +299,11 @@ SIMPLE: dict[str, tuple[Field, ...]] = {
 }
 
 
-def block_slots(block: int, mask: int, *, positional: bool = False) -> list[Field]:
+def block_slots(
+    block: int, mask: int, *, positional: bool = False, update: bool = False
+) -> list[Field]:
     n = mask.bit_length()
-    layout = FIXED_BLOCKS.get(block, ())
+    layout = fixed_block_layout(block, update=update) or ()
     if block == 0:
         layout = tuple((f.name, f.width) for f in IDENTITY_FIELDS)
     elif names := control_words(block):
@@ -319,7 +322,9 @@ def block_slots(block: int, mask: int, *, positional: bool = False) -> list[Fiel
                     continue
                 label = f"{name} byte {byte + 1}/{width}"
                 result.append(
-                    Annotation(label, 1, (), unresolved=True) if block == 0 else label
+                    Annotation(label, 1, (), unresolved=True)
+                    if block in (0, LinkCounterBlock.MESSAGE_COUNTS)
+                    else label
                 )
             else:
                 result.append(next(iter(block_fields(block, i, 0))))
@@ -463,6 +468,7 @@ def payload_layout(message: Tn4Message, fields: Values) -> list[Field]:
                 *block_slots(
                     int.from_bytes(raw[2:4], "little"),
                     (1 << min(8, len(raw) - 4)) - 1,
+                    update=True,
                 ),
             ]
     if msg == "AirGroupMemberStatus":

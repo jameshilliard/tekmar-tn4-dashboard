@@ -61,6 +61,50 @@ class AnnotationTests(unittest.TestCase):
                     tn4_quality(frame, frame.decoded, payload).quality, "good"
                 )
 
+    def test_gateway_access_preserves_unknown_bits_and_extensions(self) -> None:
+        for wire, reserved, quality in (
+            ("01", "unused", "good"),
+            ("02", "unused", "good"),
+            ("03", "unused", "good"),
+            ("05", "unknown", "partial"),
+            ("82", "unknown", "partial"),
+            ("01 00", "unused", "partial"),
+        ):
+            with self.subTest(wire=wire):
+                frame, payload = annotated_native(0x200, bytes.fromhex(wire))
+                bits = payload["children"][0]["bits"]
+                self.assertEqual(
+                    [(b["hi"], b["lo"], b["label"]) for b in bits],
+                    [(7, 2, "Reserved"), (1, 1, "Access open"), (0, 0, "Request")],
+                )
+                self.assertEqual(bits[0]["coverage"], reserved)
+                self.assertEqual(
+                    tn4_quality(frame, frame.decoded, payload).quality, quality
+                )
+
+    def test_peer_counter_layout_matches_supported_words(self) -> None:
+        for wire, widths, quality in (
+            ("00", [], "good"),
+            ("0f 01000000", [4], "good"),
+            ("ff 01000000 02000000", [4, 4], "good"),
+            ("f0 02000000", [4], "good"),
+            ("7f 01000000 020000", [4, 1, 1, 1], "partial"),
+            ("0f 01000000 abcd", [4, 2], "partial"),
+        ):
+            with self.subTest(wire=wire):
+                frame, payload = annotated_native(0x2E7, bytes.fromhex("6200 " + wire))
+                parts = payload["children"][2:]
+                self.assertEqual([part["size"] for part in parts], widths)
+                self.assertEqual(
+                    tn4_quality(frame, frame.decoded, payload).quality, quality
+                )
+                if "transmitted_message_count" in frame.decoded:
+                    self.assertEqual(
+                        parts[-1]["label"], "transmitted message count: 2 (LE)"
+                    )
+                elif quality == "partial":
+                    self.assertEqual(parts[-1]["coverage"], "unknown")
+
     def test_clock_notice_coexists_with_link_notice_and_unmapped_extension(
         self,
     ) -> None:
