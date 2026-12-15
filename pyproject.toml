@@ -32,7 +32,7 @@ Repository = "https://github.com/jameshilliard/tekmar-tn4-dashboard"
 tekmar-tn4 = { git = "https://github.com/jameshilliard/tekmar-tn4.git", rev = "ca5a79a20c4c8b5aca41942b4e59cad51f4b6e65" }
 
 [dependency-groups]
-dev = ["httpx", "ruff", "mypy", "pre-commit"]
+dev = ["httpx2", "ruff", "mypy", "pre-commit"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "ASYNC"]
