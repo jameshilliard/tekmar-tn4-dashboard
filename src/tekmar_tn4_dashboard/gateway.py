@@ -26,6 +26,7 @@ from tekmar_tn4 import (
     NormalTrace,
     ProtocolError,
     StockFirmwareError,
+    Subscriptions,
     TekmarTn4Client,
     TrafficCounters,
     TrpcCommand,
@@ -329,6 +330,12 @@ class Gateway(FrameRenderer):
         self, stack: AsyncExitStack, client: TekmarTn4Client, flags: BridgeFeature
     ) -> None:
         manager = BridgeManagement(client)
+        if client.clients is not None:
+            # The tHA inventory follows stock reports as well as the MCU
+            # directories. Protect reporting without changing its boot state.
+            await stack.enter_async_context(
+                client.clients.require(Subscriptions(reporting=True))
+            )
         has_local_alerts = self.feed.status.get("alert_inputs") is not None
         if has_local_alerts:
             # Seed replies and unsolicited reports must be applied in receive order.

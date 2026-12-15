@@ -97,7 +97,9 @@ require** is the gateway's union of unexpired requests; the table shows
 each participating session's requests. Numbers after Trace and Errors
 are bus numbers; GW means gateway errors. A request protects a stream
 against conflicting stops, but does not start it or turn it off on
-release. The passive MCP `network_status` exposes the latest snapshot
+release. The dashboard protects stock inventory reporting, but does
+not override the gateway's reporting switch. The passive MCP
+`network_status` exposes the latest snapshot
 and roster without sending a request.
 
 Use one designated updater. On a coordinated firmware handoff, tekmarshark
