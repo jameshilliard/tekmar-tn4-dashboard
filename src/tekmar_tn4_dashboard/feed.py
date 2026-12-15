@@ -349,7 +349,10 @@ class Feed:
         self, event: BlockCacheSnapshot | CachedBlock | CacheRemoval
     ) -> None:
         """Restore display values, never received frames or edit baselines."""
-        paths = self.cache.apply_blocks(event)
+        sample_count = len(self.operating)
+        paths = self.cache.apply_blocks(event, live_identity=self.tn4_state.identity)
+        if len(self.operating) != sample_count:
+            self.operating_version += 1
         rows: dict[Tn4Path, dict[BlockKey, Tn4Message]] = {}
         for block in self.cache.blocks.values():
             if block.path in paths:

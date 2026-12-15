@@ -98,6 +98,42 @@ class InspectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(feed.operating or new.cached_blocks)
         self.assertIsNone(new.temperature_f)
 
+    def test_cached_replacement_retires_old_owner_and_operating_samples(self) -> None:
+        prior = BlockCache.decode_delta(
+            bytes.fromhex("01 0100 03000000 01 23 05 00003f c1a201 d20405")
+        )
+        current = BlockCache.decode_delta(
+            bytes.fromhex("01 0200 04000000 01 23 05 00003f 499d01 ca04 02")
+        )
+        assert isinstance(prior, CachedBlock) and isinstance(current, CachedBlock)
+        for cached in (True, False):
+            with self.subTest(cached=cached):
+                feed = Feed()
+                if cached:
+                    feed.cache_update(prior)
+                else:
+                    feed.observe(frame("00003f c1a201 d20405"))
+                old = feed.tn4_peer(self.key)
+                assert old
+                heat = Tn4Message(
+                    0x36F, old.path.address, bytes.fromhex("01032a 1806 00 0000")
+                )
+                feed.status_update(CachedStatus(3, 1, 25, False, old.path, heat))
+                if cached:
+                    self.assertEqual(old.temperature_f, 71)
+                    self.assertTrue(old.calling)
+                version = feed.operating_version
+                feed.cache_update(BlockCacheSnapshot(4, (current,)))
+                new = feed.tn4_peer(self.key)
+                assert new
+                self.assertNotEqual(old.owner, new.owner)
+                self.assertEqual(new.model, "654")
+                self.assertIsNone(new.temperature_f)
+                self.assertIsNone(new.calling)
+                self.assertFalse(feed.operating or new.blocks or new.reports)
+                self.assertGreater(feed.operating_version, version)
+                self.assertFalse(feed.peer_details(new)["operating_samples"])
+
     def test_retired_slots_are_independent_of_peer_and_capture_history(self) -> None:
         feed = self.feed
         peer = feed.tn4_peer(self.key)

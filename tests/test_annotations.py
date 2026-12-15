@@ -391,6 +391,21 @@ class AnnotationTests(unittest.TestCase):
                 fields = event["layout"][3]["children"][-1]["children"]
                 self.assertEqual(fields[-1]["label"], last)
 
+    def test_normal_operations_distinguish_idle_occupied_and_unknown_ports(
+        self,
+    ) -> None:
+        gw = Gateway(ENDPOINT)
+        gw._wire(Packet(6, bytes.fromhex("01 1df04b54")), True)
+        self.assertEqual(gw.feed.events[-1]["quality"], "good")
+        for mask, label in (("00", "All ports idle"), ("11", "Occupied: Bus 0, Bus 4")):
+            gw._wire(Packet(6, bytes.fromhex("04 1df04b54 " + mask)), False)
+            event = gw.feed.events[-1]
+            self.assertEqual(event["quality"], "good")
+            fields = event["layout"][3]["children"][-1]["children"]
+            self.assertEqual(fields[-1]["label"], label)
+        gw._wire(Packet(6, bytes.fromhex("04 1df04b54 20")), False)
+        self.assertNotEqual(gw.feed.events[-1]["quality"], "good")
+
     def test_busy_rejection_includes_the_request_key(self) -> None:
         gw = Gateway(ENDPOINT)
         busy = bytes.fromhex("04 06f04b54 0ff04b54 01")

@@ -27,6 +27,7 @@ from tekmar_tn4.protocol.bridge import (
     Announcement,
     UpdatePhase,
     UpdateSession,
+    decode_port_mask,
 )
 from tekmar_tn4.protocol.tn4 import DecodeAssessment, DecodeQuality, assess_observation
 from tekmar_tn4.protocol.trpc import method_spec
@@ -486,18 +487,26 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
             result.append(span(body[:1], phase, "field"))
             result.append(span(body[1:], f"Update ID: {notice.owner:016x}", "field"))
         return result
-    if message.method_id == BridgeMethod.NORMAL_SUBSCRIPTIONS:
+    if message.method_id in (
+        BridgeMethod.NORMAL_SUBSCRIPTIONS,
+        BridgeMethod.NORMAL_OPERATIONS,
+    ):
         if message.service is TrpcService.REQUEST and not message.extra:
             return result
-        snapshot = Subscriptions.decode(message.extra)
-        if message.service is TrpcService.RESPONSE_REQUEST and snapshot:
-            result.extend(_stream_spans(snapshot, "Enabled"))
-        else:
-            result[1]["coverage"] = "unknown"
-            if message.extra:
-                result.append(
-                    span(message.extra, "Unrecognized stream state", "unknown")
-                )
+        if message.service is TrpcService.RESPONSE_REQUEST:
+            if message.method_id == BridgeMethod.NORMAL_OPERATIONS:
+                ports = decode_port_mask(message.extra)
+                if ports is not None:
+                    buses = ", ".join(f"Bus {port}" for port in sorted(ports))
+                    label = f"Occupied: {buses}" if ports else "All ports idle"
+                    result.append(span(message.extra, label, "field"))
+                    return result
+            elif snapshot := Subscriptions.decode(message.extra):
+                result.extend(_stream_spans(snapshot, "Enabled"))
+                return result
+        result[1]["coverage"] = "unknown"
+        if message.extra:
+            result.append(span(message.extra, "Unrecognized Normal state", "unknown"))
         return result
     if message.method_id == BridgeMethod.CLIENT_PRESENCE:
         body = message.extra
