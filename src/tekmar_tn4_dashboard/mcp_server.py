@@ -153,8 +153,11 @@ def diagnostics_server(
         A peer may be missing or late. link_clients lists those sessions with
         each session's wants; trace_mask and error_mask use bit n for bus n,
         and bit 5 for gateway errors. A missing announcement is not a release.
-        Compare recent read-discovered slot differences by block, route and
-        gateway_ms with traces; differences are not proof of silent setting edits.
+        block_cache.read_discoveries is a since-boot total. block_cache.changes
+        is a short recent sample. Filter by category: telemetry (sensor and
+        counter changes), setting_candidate (possible settings) or other.
+        Compare block, route and gateway_ms with traces; a difference alone
+        is not proof of a silent setting edit.
         This tool reads dashboard memory and sends no gateway or field-bus requests.
         """
         keys = (

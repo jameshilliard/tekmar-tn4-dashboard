@@ -7,7 +7,7 @@ from binascii import Error as HexError
 from binascii import unhexlify
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from time import monotonic, time
@@ -339,6 +339,13 @@ class Compatibility:
                 await peer.writer.wait_closed()
 
     async def _receive(
+        self, reader: asyncio.StreamReader, peer: Peer, client: TekmarTn4Client
+    ) -> None:
+        owners = client.clients
+        async with owners.report_scope() if owners is not None else nullcontext():
+            await self._forward(reader, peer, client)
+
+    async def _forward(
         self, reader: asyncio.StreamReader, peer: Peer, client: TekmarTn4Client
     ) -> None:
         while line := await reader.readline():

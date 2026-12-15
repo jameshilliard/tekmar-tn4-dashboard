@@ -367,6 +367,45 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(event["quality"], "error")
         self.assertIn("crc", event["reason"])
 
+    def test_gateway_diagnostic_counters_keep_32_bit_boundaries(self) -> None:
+        gw = Gateway(ENDPOINT)
+        values = bytes.fromhex("ffffffff 02000000 03000000 04000000")
+        totals = values + bytes.fromhex("05000000 06000000 07000000")
+        for method, body, last in (
+            (3, b"\x01" + values[:8], "Dropped invalid: 2"),
+            (7, totals, "Testing: 7"),
+            (10, values * 3, "Channel 4 last capture: 4"),
+            (14, bytes.fromhex("2000 0100 ffffffff"), "Generation: 4294967295"),
+            (14, bytes.fromhex("0200"), "Index: 2"),
+            (14, bytes.fromhex("01 42 07 01") + values, "TX failed: 4"),
+            (14, bytes.fromhex("0000 01 42 07") + values, "TX failed: 4"),
+            (14, b"\x01" + totals, "TX unattributed: 7"),
+            (20, values, "Max host processing (us): 4"),
+            (20, b"\x01" + values, "Last miss uptime (ms): 4"),
+        ):
+            with self.subTest(method=method, size=len(body)):
+                packet = Packet(6, bytes([4, method, 0xF0, 0x4B, 0x54]) + body)
+                gw._wire(packet, False)
+                event = gw.feed.events[-1]
+                self.assertEqual(event["quality"], "good")
+                fields = event["layout"][3]["children"][-1]["children"]
+                self.assertEqual(fields[-1]["label"], last)
+
+    def test_busy_rejection_includes_the_request_key(self) -> None:
+        gw = Gateway(ENDPOINT)
+        busy = bytes.fromhex("04 06f04b54 0ff04b54 01")
+        key = bytes.fromhex("03 15 02000000 1400 0000")
+        gw._wire(Packet(6, busy + key), False)
+        event = gw.feed.events[-1]
+        self.assertEqual(event["quality"], "good")
+        self.assertEqual(event["notice"], "Gateway busy")
+        fields = event["layout"][3]["children"][-1]["children"]
+        self.assertEqual(fields[-2]["label"], "Bus: 3")
+        self.assertEqual(fields[-1]["label"], "Request key: " + key[1:].hex(" "))
+        for body in (busy, bytes.fromhex("04 06f04b54 01000000 01 03")):
+            gw._wire(Packet(6, body), False)
+            self.assertEqual(gw.feed.events[-1]["quality"], "error")
+
     def test_compact_trace_labels_keep_wire_header_and_record_bus(self) -> None:
         gw = Gateway(ENDPOINT)
         gw._wire(Packet(0xD0, bytes.fromhex("00 00 2a000000 ca352f00 01")), False)

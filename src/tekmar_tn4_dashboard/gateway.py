@@ -147,6 +147,10 @@ class Gateway(FrameRenderer):
                         )
                         caps = await bridge.identify()
                         self.configure_ports(caps.field_ports)
+                        if self.mode != "raw" and caps.mode is BridgeMode.RAW:
+                            raise ConnectionError(
+                                "Gateway is in Raw mode; waiting for Normal mode"
+                            )
                         if not caps.ports:
                             self.feed.status["panel"] = None
                             raise ValueError(
@@ -183,7 +187,7 @@ class Gateway(FrameRenderer):
                         else:
                             normal = await stack.enter_async_context(
                                 bridge.normal(
-                                    select_mode=caps.mode != BridgeMode.NORMAL,
+                                    select_mode=False,
                                     role=ClientRole.DASHBOARD,
                                 )
                             )
@@ -272,7 +276,10 @@ class Gateway(FrameRenderer):
         history = previous.get("changes", [])
         if previous.get("read_discoveries") != stats.read_discoveries:
             history = (
-                [data(c) async for c in manager.block_cache.changes()]
+                [
+                    {**data(c), "category": c.category}
+                    async for c in manager.block_cache.changes()
+                ]
                 if stats.read_discoveries
                 else []
             )

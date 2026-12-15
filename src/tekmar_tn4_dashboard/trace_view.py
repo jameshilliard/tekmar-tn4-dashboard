@@ -98,6 +98,11 @@ def transfer_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
     return None
 
 
+def _keyed_rejection(body: bytes) -> bool:
+    method = int.from_bytes(body[:4], "little")
+    return method in BridgeMethod and BridgeMethod(method).echoes_port_key
+
+
 def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
     method, service, body = message.method_id, message.service, message.extra
     if method not in BridgeMethod or service is None:
@@ -110,20 +115,21 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
         return transfer_fields(message)
     if method == BridgeMethod.TRAFFIC_COUNTS:
         path = [(1, "Bus"), (1, "Subnet"), (1, "Node")]
-        totals = [(8, k) for k in ("RX valid", "TX ACK", "TX no ACK", "TX failed")]
+        totals = [(4, k) for k in ("RX valid", "TX ACK", "TX no ACK", "TX failed")]
         if service is TrpcService.REQUEST:
             return {0: [], 1: path[:1], 2: [(2, "Index")], 3: path}.get(len(body))
         if service is TrpcService.RESPONSE_REQUEST:
             return {
-                4: [(2, "Capacity"), (2, "Used")],
-                36: [*path, (1, "Present"), *totals],
-                37: [(2, "Index"), *path, *totals],
-                57: [
+                2: [(2, "Index")],
+                8: [(2, "Capacity"), (2, "Used"), (4, "Generation")],
+                20: [*path, (1, "Present"), *totals],
+                21: [(2, "Index"), *path, *totals],
+                29: [
                     *path[:1],
                     *totals,
-                    (8, "RX invalid"),
-                    (8, "RX untracked"),
-                    (8, "TX unattributed"),
+                    (4, "RX invalid"),
+                    (4, "RX untracked"),
+                    (4, "TX unattributed"),
                 ],
             }.get(len(body))
     if method == BridgeMethod.ERROR_REPORTING:
@@ -149,7 +155,26 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
         if service == TrpcService.REQUEST:
             return [(1, "Bus")]
         if service == TrpcService.RESPONSE_REQUEST:
-            return [(1, "Bus"), (8, "Dropped valid"), (8, "Dropped invalid")]
+            return [(1, "Bus"), (4, "Dropped valid"), (4, "Dropped invalid")]
+    if method == BridgeMethod.LINK_TIMING:
+        if service == TrpcService.REQUEST and len(body) == 1:
+            return [(1, "Bus")]
+        if service == TrpcService.RESPONSE_REQUEST:
+            if len(body) == 16:
+                return [
+                    (4, "Max service pass (us)"),
+                    (4, "Max RX and housekeeping (us)"),
+                    (4, "Max line service (us)"),
+                    (4, "Max host processing (us)"),
+                ]
+            if len(body) == 17:
+                return [
+                    (1, "Bus"),
+                    (4, "Max half-bit interval (us)"),
+                    (4, "Interval at last miss (us)"),
+                    (4, "Last miss lateness (us)"),
+                    (4, "Last miss uptime (ms)"),
+                ]
     if service == TrpcService.RESPONSE_REQUEST:
         if method == BridgeMethod.CAPABILITIES and len(body) >= 4:
             return [
@@ -164,11 +189,18 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
             return [
                 (4, "Boot inputs"),
                 (4, "Inputs"),
-                (8, "Test presses"),
-                (8, "DIP changes"),
+                (4, "Test presses"),
+                (4, "DIP changes"),
                 (4, "LED mask"),
                 (4, "Pin mask"),
                 (4, "Testing"),
+            ]
+        if method == BridgeMethod.COUNTERS and len(body) == 48:
+            return [
+                (4, "Timer 0 (us)"),
+                (4, "Timer 1 (us)"),
+                *((4, f"Channel {p} edges") for p in range(5)),
+                *((4, f"Channel {p} last capture") for p in range(5)),
             ]
     if service in {TrpcService.UPDATE, TrpcService.RESPONSE_UPDATE}:
         if method == BridgeMethod.MODE and body in (b"\0\0", b"\x01\0", b"\x01\x01"):
@@ -179,7 +211,12 @@ def management_fields(message: TrpcPacket) -> list[tuple[int, str]] | None:
         if method in {BridgeMethod.NORMAL_TRACE, BridgeMethod.ACK_MASK}:
             return [(1, BridgeMethod(method).name.replace("_", " ").title())]
     if method == BridgeMethod.ERROR:
-        return [(4, "Rejected method"), (1, "Reason")]
+        fields = [(4, "Rejected method"), (1, "Reason")]
+        if _keyed_rejection(body) and len(body) > 5:
+            fields.append((1, "Bus"))
+            if len(body) > 6:
+                fields.append((len(body) - 6, "Request key"))
+        return fields
     return [] if not body else None
 
 
@@ -225,16 +262,23 @@ def trpc_quality(
     ):
         return "error", "Missing firmware identity record", None
     if message.method_id == BridgeMethod.ERROR:
-        if len(message.extra) != 5:
+        body = message.extra
+        # Invalid requests can have an empty or oversized, unreturnable key.
+        keyed = _keyed_rejection(body)
+        if (
+            len(body) < 5
+            or (len(body) == 5 and keyed and body[4] != 2)
+            or (len(body) > 5 and not keyed)
+        ):
             return "error", "Invalid gateway rejection length", None
-        reason = message.extra[4]
+        reason = body[4]
         notice = {
             1: "Gateway busy",
             2: "Gateway rejected service or payload",
             3: "Wrong gateway mode",
         }.get(reason)
         if notice is None:
-            parts[-1]["coverage"] = "unknown"
+            parts[3]["coverage"] = "unknown"
             return (
                 "partial",
                 "Unrecognized gateway rejection reason",
@@ -539,6 +583,16 @@ def trpc_spans(packet: Packet, message: TrpcPacket) -> list[Span]:
                         "field" if part[0] in _BLOCK_RESULTS else "unknown",
                     )
                 )
+            elif label == "Rejected method":
+                rejected = int.from_bytes(part, "little")
+                name = (
+                    BridgeMethod(rejected).name
+                    if rejected in BridgeMethod
+                    else f"0x{rejected:08X}"
+                )
+                result.append(span(part, f"{label}: {name}", "field"))
+            elif label == "Request key":
+                result.append(span(part, f"{label}: {part.hex(' ')}", "field"))
             elif label in {"Baseline fields", "Proposed fields"}:
                 result.append(span(part, f"{label}: {part.hex(' ')}", "unknown"))
             else:

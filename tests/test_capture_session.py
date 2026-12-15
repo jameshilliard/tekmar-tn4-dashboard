@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 from tekmar_tn4 import (
+    BlockCacheStats,
     BridgeCapabilities,
     BridgeFeature,
     BridgeMode,
@@ -18,8 +19,11 @@ from tekmar_tn4 import (
     NullTransport,
     Packet,
     PanelState,
+    ReadDiscoveredChange,
+    SlotChange,
     Subscriptions,
     TekmarTn4Client,
+    Tn4Path,
 )
 from tekmar_tn4.normal_trace import NormalTraceState
 from tekmar_tn4.raw import decode_raw_packet
@@ -181,6 +185,69 @@ class CaptureSessionTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     writer.close()
                     await writer.wait_closed()
+
+    async def test_recent_differences_are_not_lifetime_setting_counts(self):
+        gateway = Gateway(ENDPOINT)
+        manager = Mock()
+        cache = manager.block_cache
+        cache.stats = AsyncMock(
+            return_value=BlockCacheStats(
+                capacity=512,
+                used=15,
+                generation=1,
+                missed_reports=0,
+                read_discoveries=51,
+                history_capacity=8,
+                payload_capacity=4096,
+                payload_used=150,
+                alias_groups=0,
+                reporting=True,
+            )
+        )
+
+        async def history():
+            for block in (0x15, 0x14):
+                yield ReadDiscoveredChange(
+                    block, 123, Tn4Path(0, 1, 1), block, None, (SlotChange(1, 0, 1),)
+                )
+
+        cache.changes = Mock(side_effect=history)
+        await gateway._cache_stats(manager)
+        await gateway._cache_stats(manager)
+        cache.changes.assert_called_once_with()
+        manager.read_block.assert_not_called()
+        summary = gateway.feed.status["block_cache"]
+        self.assertEqual(summary["read_discoveries"], 51)
+        self.assertEqual(
+            [row["category"] for row in summary["changes"]],
+            ["telemetry", "setting_candidate"],
+        )
+
+    async def test_normal_reconnect_does_not_take_over_raw_mode(self):
+        gateway = Gateway(ENDPOINT)
+        app = application(BridgeFeature.NORMAL_TRACE)
+        app.identify.return_value = BridgeCapabilities(
+            8, BridgeMode.RAW, 5, BridgeFeature.RAW
+        )
+        attempted = asyncio.Event()
+
+        @asynccontextmanager
+        async def connect(*_args):
+            try:
+                yield app
+            finally:
+                attempted.set()
+
+        with patch(MODULE + ".managed_gateway", connect):
+            gateway.start()
+            try:
+                async with asyncio.timeout(2):
+                    await attempted.wait()
+                app.normal.assert_not_called()
+                app.panel.assert_not_awaited()
+                self.assertIn("Raw mode", gateway.feed.status["problem"])
+            finally:
+                await gateway.stop()
 
     async def test_normal_capture_is_rearmed_on_an_open_link_after_reset(self):
         gateway = Gateway(ENDPOINT, errors=False)

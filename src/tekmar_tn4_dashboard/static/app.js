@@ -1230,16 +1230,30 @@ function statusUsage(cache) {
     ["demand", "Demand"], ["plant", "Plant"], ["line", "Line"], ["other", "Other"],
   ];
   usage.append(el("b", number(cache.used) + " samples", "status-families"));
+  const counts = diagnosticCounts(families.map(([key, label]) => [label, cache.families[key]]));
+  if (counts.childElementCount) usage.append(counts);
+  return usage;
+}
+
+function diagnosticCounts(groups) {
   const counts = el("div", null, "status-families");
-  for (const [key, label] of families) {
-    const count = cache.families[key];
+  for (const [label, count] of groups) {
     if (!count) continue;
     const item = el("span", label + " ");
     item.append(el("b", number(count)));
     counts.append(item);
   }
-  if (counts.childElementCount) usage.append(counts);
-  return usage;
+  return counts;
+}
+
+function readDifferences(changes) {
+  const telemetry = changes.filter(c => c.category === "telemetry").length;
+  const settings = changes.filter(c => c.category === "setting_candidate").length;
+  return diagnosticCounts([
+    ["Telemetry", telemetry],
+    ["Possible settings", settings],
+    ["Other", changes.length - telemetry - settings],
+  ]);
 }
 
 function renderDiagnostics() {
@@ -1311,9 +1325,12 @@ function renderDiagnostics() {
       ["Device block cache", number(st.block_cache.used) + " blocks · " +
         number(st.block_cache.payload_used) + " bytes"],
       ["Endpoints with confirmed alternate paths", number(st.block_cache.alias_groups)],
-      ["Cache observations", number(st.block_cache.read_discoveries) +
+      ["Block cache since boot", number(st.block_cache.read_discoveries) +
         " changes found by reads · " + number(st.block_cache.missed_reports) +
         " reports not cached"],
+      ...(st.block_cache.changes?.length ? [
+        ["Recent read differences", readDifferences(st.block_cache.changes)],
+      ] : []),
     ] : []),
     ...(st.status_cache ? [
       ["Operating cache", statusUsage(st.status_cache)],
