@@ -45,6 +45,8 @@ class PresenceTests(unittest.IsolatedAsyncioTestCase):
                         ("tx", False, "1:02:04"),
                         ("rx", True, "1:02:05"),
                         ("rx_invalid", False, "1:02:06"),
+                        ("rx", False, "1:02:03"),
+                        ("rx", False, "1:02:04"),
                     ),
                     1,
                 ):
@@ -52,7 +54,7 @@ class PresenceTests(unittest.IsolatedAsyncioTestCase):
                         {
                             "layer": "tn4",
                             "direction": direction,
-                            "at": float(seq),
+                            "at": 0.5 if seq == 5 else float(seq),
                             "seq": seq,
                             "port": 1,
                             "endpoints": {"from": [key]},
@@ -64,4 +66,6 @@ class PresenceTests(unittest.IsolatedAsyncioTestCase):
                     )
                 self.assertEqual(await log.previous_sources(), {})
             async with FrameLog(path, read_only=True) as replay:
-                self.assertEqual(await replay.previous_sources(), {"1:02:03": 1.0})
+                self.assertEqual(
+                    await replay.previous_sources(), {"1:02:03": 0.5, "1:02:04": 6.0}
+                )

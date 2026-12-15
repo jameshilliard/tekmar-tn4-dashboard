@@ -360,17 +360,25 @@ class FrameLog:
 
     async def previous_sources(self) -> dict[str, float]:
         """Earliest retained peer RX at an address, excluding the current capture."""
-        async with self._reader() as db:
-            rows = await db.execute_fetchall(
+        # GROUP BY on a JSON expression makes SQLite spool whole frame records
+        # to temporary storage at startup. Keep only one timestamp per source.
+        earliest: dict[str, float] = {}
+        async with (
+            self._reader() as db,
+            db.execute(
                 """
-                SELECT json_extract(record,'$.endpoints.from[0]') AS source, MIN(at)
+                SELECT json_extract(record,'$.endpoints.from[0]') AS source, at
                 FROM frames WHERE layer='tn4' AND json_extract(record,'$.direction')='rx'
                 AND coalesce(json_extract(record,'$.local_echo'),0)=0
-                AND json_extract(record,'$.run_id') IS NOT ? AND source IS NOT NULL
-                GROUP BY source""",
+                AND json_extract(record,'$.run_id') IS NOT ? AND source IS NOT NULL""",
                 (self.run_id,),
-            )
-        return {str(key): float(at) for key, at in rows}
+            ) as rows,
+        ):
+            while batch := await rows.fetchmany(2048):
+                for source, at in batch:
+                    key, stamp = str(source), float(at)
+                    earliest[key] = min(earliest.get(key, stamp), stamp)
+        return earliest
 
     async def page(
         self,
